@@ -1,0 +1,3 @@
+* text=auto
+# 셸 스크립트는 Linux(Colab/SageMaker)에서 돌아가야 하므로 항상 LF
+*.sh text eol=lf

@@ -53,6 +53,7 @@ final_project/
 │  ├─ utils.py
 │  ├─ data.py
 │  ├─ evaluate.py
+│  ├─ splits.py
 │  └─ submission.py
 ├─ scripts/
 │  ├─ __init__.py
@@ -82,13 +83,13 @@ final_project/
 - `load_catalog`, `load_train`, `load_test`: JSON을 읽어 `list[dict]`로 돌려준다(UTF-8). 인자 `data_dir`를 생략하면 `get_data_dir()`를 쓴다.
 - `load_taxonomy`: 카테고리 경로 문자열 500개를 리스트로 돌려준다.
 - `clean_text(s)`: 다음 순서로 정리한다.
-  1. HTML 엔티티 복원
-  2. `<br />` 등 태그를 공백으로 바꿈
-  3. `[[VIDEOID:...]]` 제거
+  1. `<br />` 등 태그를 공백으로 바꿈
+  2. `[[VIDEOID:...]]` 제거
+  3. HTML 엔티티 복원
   4. 연속 공백을 하나로 합침
   5. 앞뒤 공백 제거
 
-  대소문자 변환이나 불용어 제거처럼 방법마다 달라질 처리는 여기서 하지 않는다.
+  태그 제거를 엔티티 복원보다 먼저 해야 한다. 순서가 반대면 `x &lt; y &gt; z`가 `x < y > z`로 바뀐 뒤 `< y >`가 태그로 오인돼 지워진다. 대소문자 변환이나 불용어 제거처럼 방법마다 달라질 처리는 여기서 하지 않는다.
 
 ### `src/evaluate.py`
 - `recall_at_k(predictions, gold, k=10) -> float`
@@ -106,8 +107,9 @@ final_project/
 
   하나라도 어긋나면 오류를 낸다.
 
-### `scripts/make_dev_split.py`
-- train 20,000건 중 2,000건을 `random.Random(42)`로 뽑아 `splits/dev_query_ids.txt`에 저장한다(한 줄에 query_id 하나).
+### `src/splits.py` + `scripts/make_dev_split.py`
+- 뽑기, 저장, 불러오기 로직(`make_dev_split`, `save_dev_query_ids`, `load_dev_query_ids`)은 `src/splits.py`에 둔다. 다른 스크립트도 이 로직을 import해서 쓴다. `scripts/make_dev_split.py`는 이를 실행하기만 하는 얇은 진입점이다.
+- train 20,000건 중 2,000건을 `random.Random(42)`로 뽑아 `splits/dev_query_ids.txt`에 저장한다(한 줄에 query_id 하나). 정렬된 ID 목록에서 뽑으므로 입력 순서와 상관없이 결과가 같다.
 - 이 파일은 git에 올려 고정하고, 다시 실행해도 같은 목록이 나와야 한다.
 - dev 2,000건은 이후 모든 방법의 로컬 평가에 쓰고, 학습에는 나머지 18,000건만 쓴다.
 

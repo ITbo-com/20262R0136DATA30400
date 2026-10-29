@@ -22,3 +22,15 @@ def test_get_data_dir_default(monkeypatch):
 def test_get_data_dir_env_override(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     assert get_data_dir() == tmp_path
+
+
+def test_output_dir_env_override(monkeypatch, tmp_path):
+    import importlib
+
+    import src.utils as utils
+    monkeypatch.setenv("OUTPUT_DIR", str(tmp_path))
+    try:
+        assert importlib.reload(utils).OUTPUT_DIR == tmp_path
+    finally:
+        monkeypatch.delenv("OUTPUT_DIR")
+        importlib.reload(utils)

@@ -32,7 +32,7 @@ bash run_all.sh
 
 Output: `outputs/2022100114_final.csv`. The script validates the submission format (row count, order, 10 distinct catalog item IDs per row) before finishing.
 
-> Current status: the pipeline runs a random baseline to verify the end-to-end flow. It will be replaced by the final method.
+> Current status: practice skeleton. The pipeline stages (`scripts/stage_*.py`, configured by `configs/solution.yaml`) are wired up, but core functions in `src/` are left as `NotImplementedError` to be implemented. See `docs/practice/GUIDE.md`. `python -m scripts.dummy_baseline` still produces a valid random submission.
 
 ## 4. Repository layout
 

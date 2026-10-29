@@ -1,0 +1,93 @@
+# 모범답안 파이프라인 설정. 모든 단계 스크립트(scripts/stage_*.py)가 이 파일을 읽는다.
+# --debug로 실행하면 맨 아래 debug.overrides 값이 덮어쓰인다.
+
+pool:
+  exclude_train_items: true   # test는 train 정답 2만 개, dev는 trainpart 정답 1.8만 개를 후보에서 제외
+
+bm25:
+  k1: 3.0              # dev 격자 탐색 결과 (docs/solution/GUIDE.md 참고)
+  b: 1.0
+  query_tf: raw        # raw: 질의에 여러 번 나온 단어일수록 가중 / binary: 한 번만 셈
+  title_repeat: 3      # 상품 텍스트에 title을 몇 번 넣을지 (제목 단어 가중치↑, dev: 1회 0.569 → 3회 0.6045)
+  topk: 200
+  grid:                # python -m scripts.stage_bm25 --grid 에서 dev로 탐색할 값
+    k1: [1.5, 2.0, 3.0, 4.0, 6.0, 10.0]
+    b: [0.9, 1.0]
+    query_tf: [raw]        # binary는 첫 탐색(k1 0.9~1.5, b 0.5~0.9)에서 모든 조합이 raw보다 6~11%p 낮아 제외
+
+category:
+  max_features: 50000
+  C: 10.0
+  max_iter: 200
+
+dense:
+  model: sentence-transformers/msmarco-bert-base-dot-v5   # bert-base + MS MARCO만 학습 (Amazon 데이터 없음)
+  words_per_review: 72   # 리뷰 5개 × 72단어 ≈ 470토큰 → 512 안에 5개가 모두 들어감
+  query_max_tokens: 512
+  item_max_tokens: 256
+  batch_size: 64         # 인코딩(추론) 배치
+  topk: 200
+
+finetune:
+  epochs: 3
+  batch_size: 32         # 질의 32개 + 상품 64개(정답 32 + hard negative 32)
+  lr: 2.0e-5
+  warmup_ratio: 0.1
+  temperature: 0.05
+  hard_negative_depth: 50  # BM25 상위 몇 위 안에서 hard negative를 뽑을지
+  min_reviews: 3           # 증강: 학습 때 리뷰 3~5개를 무작위로 고르고 순서를 섞음
+  grad_checkpointing: true
+  max_steps: null          # 디버그용 상한 (null = 제한 없음)
+
+candidates:
+  runs: [bm25, dense_zs, dense_ft]   # RRF로 합칠 결과 (trainpart에는 dense_zs가 없어 자동 제외)
+  rrf_k: 60
+  keep_top: 10             # 결과마다 상위 10개는 RRF 점수와 관계없이 후보에 포함 (한 결과만 잡은 정답 보호)
+  topk: 50
+
+reranker:
+  model: cross-encoder/ms-marco-MiniLM-L12-v2   # MiniLM + MS MARCO만 학습 (Amazon 데이터 없음)
+  words_per_review: 50
+  max_tokens: 512
+  group_size: 8            # 정답 1 + negative 7
+  negative_depth: 30       # 후보 상위 몇 위 안에서 negative를 뽑을지
+  min_reviews: 3
+  epochs: 1
+  batch_queries: 8         # 한 step = 질의 8개 × 8쌍 = 64쌍
+  lr: 3.0e-5
+  warmup_ratio: 0.1
+  score_batch_size: 128
+  max_steps: null
+
+ltr:
+  runs: [bm25, dense_zs, dense_ft, rerank]
+  n_folds: 5
+  params:
+    n_estimators: 300
+    learning_rate: 0.05
+    num_leaves: 31
+    min_child_samples: 50
+    subsample: 0.8
+    subsample_freq: 1
+    colsample_bytree: 0.8
+
+postprocess:
+  dual_softmax: auto       # auto: dev(dev끼리 경쟁)에서 min_gain 이상 오르면 적용 / true: 아래 tau·lam 고정 / false
+  min_gain: 0.005
+  tau: 2.0                 # dual_softmax: true일 때만 사용 (auto면 grid 최고값)
+  lam: 0.5
+  grid:
+    tau: [0.5, 1.0, 2.0, 4.0, 8.0]
+    lam: [0.25, 0.5, 0.75, 1.0]
+
+debug:                     # --debug: 작은 부분집합으로 전 과정을 빠르게 확인
+  n_trainpart: 300
+  n_dev: 200
+  n_test: 200
+  n_items: 3000
+  overrides:
+    category: {max_features: 5000, max_iter: 50}
+    dense: {query_max_tokens: 128, item_max_tokens: 64, batch_size: 16}
+    finetune: {epochs: 1, batch_size: 4, max_steps: 3, grad_checkpointing: false}
+    reranker: {max_tokens: 128, batch_queries: 2, max_steps: 3, score_batch_size: 32}
+    ltr: {n_folds: 2, params: {n_estimators: 20, min_child_samples: 5}}

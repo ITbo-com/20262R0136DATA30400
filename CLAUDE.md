@@ -18,5 +18,8 @@ Given 5 reviews of one product, return top-10 item_ids from a 50K catalog. Metri
 - Code comments in Korean; README in English.
 - Report must compare BM25, dense retrieval, and LTR fine-tuning (Kaggle Recall@10 each).
 
+## Branches
+- tag `base`: setup only (random baseline). `main`: practice skeleton — the user fills `NotImplementedError` functions in `src/` themselves (guide: `docs/practice/GUIDE.md`); do not fill them unless asked. `solution` (worktree `../final_project_solution`): complete reference pipeline + `docs/solution/GUIDE.md`.
+
 ## Compute
 Local MX450 2GB = dev only. GPU: Colab, or school SageMaker 24GB with a 38h total budget (stop when idle). Use `notebooks/launcher.ipynb`.

@@ -7,7 +7,8 @@ import numpy as np
 import torch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-OUTPUT_DIR = PROJECT_ROOT / "outputs"
+# Colab에서는 OUTPUT_DIR를 Google Drive로 지정해 세션이 끊겨도 결과가 남게 한다
+OUTPUT_DIR = Path(os.environ["OUTPUT_DIR"]) if os.environ.get("OUTPUT_DIR") else PROJECT_ROOT / "outputs"
 SPLITS_DIR = PROJECT_ROOT / "splits"
 STUDENT_ID = "2022100114"
 SEED = 42

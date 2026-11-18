@@ -1,6 +1,7 @@
 import json
 
-from src.pipeline import load_data
+from src import pipeline
+from src.pipeline import Stage, load_data
 
 
 def make_fake_data(tmp_path, n_items=30):
@@ -38,3 +39,37 @@ def test_debug_subset_keeps_gold_items(tmp_path):
     assert len(data.item_ids) == 6
     assert (data.gold_idx["trainpart"] >= 0).all() and (data.gold_idx["dev"] >= 0).all()
     assert len(data.queries["test"]) == 2
+
+
+def test_test_seen_split_searches_only_train_items(tmp_path):
+    data = load_data({"pool": {"exclude_train_items": True}}, data_dir=make_fake_data(tmp_path), dev_ids=["TR9"])
+    assert data.query_ids("test_seen") == data.query_ids("test")   # 질의는 test와 같다
+    assert (data.gold_idx["test_seen"] == -1).all()
+    assert data.pools["test_seen"].sum() == 10                     # train 정답 10개만
+    assert not (data.pools["test_seen"] & data.pools["test"]).any()  # 두 목록은 겹치지 않는다
+
+
+def test_debug_subset_keeps_test_seen_equal_to_test(tmp_path):
+    cfg = {"pool": {"exclude_train_items": True},
+           "debug": {"n_trainpart": 3, "n_dev": 1, "n_test": 2, "n_items": 6}}
+    data = load_data(cfg, debug=True, data_dir=make_fake_data(tmp_path), dev_ids=["TR9"])
+    assert data.query_ids("test_seen") == data.query_ids("test")
+
+
+def test_stage_todo_lists_only_missing_splits(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "OUTPUT_DIR", tmp_path)
+    stage = Stage(cfg={}, data=None, debug=False, force=False)
+    path = stage.run_path("bm25", "dev")
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert stage.todo("bm25", ("dev", "test")) == ["test"]
+    assert stage.todo("bm25", ("dev",)) == []
+
+
+def test_stage_todo_with_force_lists_all_splits(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "OUTPUT_DIR", tmp_path)
+    stage = Stage(cfg={}, data=None, debug=False, force=True)
+    path = stage.run_path("bm25", "dev")
+    path.parent.mkdir(parents=True)
+    path.touch()
+    assert stage.todo("bm25", ("dev", "test")) == ["dev", "test"]

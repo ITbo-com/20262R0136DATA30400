@@ -1,8 +1,14 @@
 # 모범답안 파이프라인 설정. 모든 단계 스크립트(scripts/stage_*.py)가 이 파일을 읽는다.
+# 값은 SageMaker L4 24GB에서 Kaggle 최고 점수(0.720)를 낸 설정이다 → bash run_all.sh(인자 없음)가 이를 재현한다.
+# T4 16GB에서 메모리가 부족하면 finetune.batch_size 32, dense.batch_size 64, reranker.score_batch_size 128로 낮춘다
+# (추론 배치는 결과에 영향이 없고, finetune.batch_size를 낮추면 결과가 조금 달라진다).
 # --debug로 실행하면 맨 아래 debug.overrides 값이 덮어쓰인다.
 
 pool:
-  exclude_train_items: true   # test는 train 정답 2만 개, dev는 trainpart 정답 1.8만 개를 후보에서 제외
+  # test(새 상품 목록)는 train 정답 2만 개, dev는 trainpart 정답 1.8만 개를 후보에서 제외.
+  # 단, Kaggle 결과 test 정답의 약 49%는 train 상품이었다 → train 상품만 찾는 test_seen 목록을 따로 만들어
+  # 마지막에 합친다(merge). 해설서 §2.2 참고.
+  exclude_train_items: true
 
 bm25:
   k1: 3.0              # dev 격자 탐색 결과 (docs/solution/GUIDE.md 참고)
@@ -25,38 +31,38 @@ dense:
   words_per_review: 72   # 리뷰 5개 × 72단어 ≈ 470토큰 → 512 안에 5개가 모두 들어감
   query_max_tokens: 512
   item_max_tokens: 256
-  batch_size: 64         # 인코딩(추론) 배치
+  batch_size: 128        # 인코딩(추론) 배치 (속도·메모리만 바뀌고 결과는 같음)
   topk: 200
 
 finetune:
   epochs: 3
-  batch_size: 32         # 질의 32개 + 상품 64개(정답 32 + hard negative 32)
+  batch_size: 64         # 질의 64개 + 상품 128개(정답 64 + hard negative 64). 배치가 클수록 in-batch 오답이 많아짐
   lr: 2.0e-5
   warmup_ratio: 0.1
   temperature: 0.05
   hard_negative_depth: 50  # BM25 상위 몇 위 안에서 hard negative를 뽑을지
   min_reviews: 3           # 증강: 학습 때 리뷰 3~5개를 무작위로 고르고 순서를 섞음
-  grad_checkpointing: true
+  grad_checkpointing: true # 배치 64에서 메모리 절약
   max_steps: null          # 디버그용 상한 (null = 제한 없음)
 
 candidates:
   runs: [bm25, dense_zs, dense_ft]   # RRF로 합칠 결과 (trainpart에는 dense_zs가 없어 자동 제외)
   rrf_k: 60
   keep_top: 10             # 결과마다 상위 10개는 RRF 점수와 관계없이 후보에 포함 (한 결과만 잡은 정답 보호)
-  topk: 50
+  topk: 100                # 정답이 후보에 들어올 확률(dev Recall@100 0.9535)↑. 재정렬 채점량은 후보 수에 비례
 
 reranker:
   model: cross-encoder/ms-marco-MiniLM-L12-v2   # MiniLM + MS MARCO만 학습 (Amazon 데이터 없음)
   words_per_review: 50
   max_tokens: 512
-  group_size: 8            # 정답 1 + negative 7
-  negative_depth: 30       # 후보 상위 몇 위 안에서 negative를 뽑을지
+  group_size: 16           # 정답 1 + negative 15
+  negative_depth: 50       # 후보 상위 몇 위 안에서 negative를 뽑을지
   min_reviews: 3
-  epochs: 1
-  batch_queries: 8         # 한 step = 질의 8개 × 8쌍 = 64쌍
+  epochs: 2
+  batch_queries: 4         # 한 step = 질의 4개 × 16쌍 = 64쌍
   lr: 3.0e-5
   warmup_ratio: 0.1
-  score_batch_size: 128
+  score_batch_size: 256    # 채점(추론) 배치 (결과는 같음)
   max_steps: null
 
 ltr:
@@ -79,6 +85,12 @@ postprocess:
   grid:
     tau: [0.5, 1.0, 2.0, 4.0, 8.0]
     lam: [0.25, 0.5, 0.75, 1.0]
+
+merge:                     # [7] train 상품 목록(test_seen)과 새 상품 목록(test)을 10칸으로 합치기
+  method: mixture          # 최종 파일에 쓸 방식: fixed | mixture | offset (세 방식의 제출 파일은 모두 만든다)
+  prior_seen: 0.49         # test 정답이 train 상품일 비율 p. Kaggle bm25.csv 0.31 = (1 − p) × dev 0.6045 → p ≈ 0.49
+  n_seen: 5                # fixed: train 목록에서 가져올 개수 (나머지는 새 목록)
+  temperature_grid: [0.1, 0.2, 0.5, 1.0, 2.0, 5.0]   # mixture: dev 최종 점수로 정답 NLL이 가장 작은 softmax 온도 선택
 
 debug:                     # --debug: 작은 부분집합으로 전 과정을 빠르게 확인
   n_trainpart: 300

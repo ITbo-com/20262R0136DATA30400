@@ -1,4 +1,4 @@
-"""configs/solution.yaml 로드. --debug면 debug.overrides 값을 덮어쓴다."""
+"""configs/solution.yaml 로드. 다른 파일은 그 위에 덮어쓰고, --debug면 debug.overrides 값을 덮어쓴다."""
 import copy
 from pathlib import Path
 
@@ -20,7 +20,14 @@ def deep_update(base: dict, override: dict) -> dict:
     return out
 
 
-def load_config(path: Path | str = DEFAULT_CONFIG, debug: bool = False) -> dict:
+def _read(path: Path | str) -> dict:
     with Path(path).open(encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+        return yaml.safe_load(f)
+
+
+def load_config(path: Path | str = DEFAULT_CONFIG, debug: bool = False) -> dict:
+    """다른 설정 파일(예: solution_l4.yaml)은 solution.yaml 위에 덮어쓴다 → 새로 생긴 키가 없어도 동작."""
+    cfg = _read(path)
+    if Path(path).resolve() != DEFAULT_CONFIG.resolve():
+        cfg = deep_update(_read(DEFAULT_CONFIG), cfg)
     return deep_update(cfg, cfg["debug"]["overrides"]) if debug else cfg

@@ -3,19 +3,20 @@
 학습: trainpart 1.8만 건. InfoNCE(in-batch + BM25 hard negative), 리뷰 3~5개 무작위 선택 증강.
 fine-tuning은 cosine 유사도로 학습하므로 검색도 정규화된 벡터로 한다.
 trainpart 검색 결과는 cross-encoder 학습용 negative 후보가 된다.
-저장: models/biencoder/final, dense_ft_{split}.npz / 제출: dense_ft.csv
+저장: models/biencoder/final, dense_ft_{split}.npz (결과가 없는 split만 계산) / 제출: dense_ft.csv
 실행: python -m scripts.stage_dense_finetune [--debug] [--force]   (GPU 필요)
 """
 from src.biencoder_train import train_biencoder
 from src.dense import Encoder, encode, get_device, search
-from src.pipeline import SPLITS, start_stage
+from src.pipeline import start_stage
 from src.runs import Run
 from src.text import item_text, query_text
 
 
 def main() -> None:
     stage, _ = start_stage(__doc__)
-    if stage.done("dense_ft"):
+    todo = stage.todo("dense_ft")
+    if not todo:
         return
     cfg, data = stage.cfg, stage.data
     d = cfg["dense"]
@@ -32,7 +33,7 @@ def main() -> None:
         encoder.save(final)
 
     items = encode(encoder, item_texts, d["item_max_tokens"], d["batch_size"], normalize=True)
-    for s in SPLITS:
+    for s in todo:
         texts = [query_text(q["reviews"], d["words_per_review"]) for q in data.queries[s]]
         idx, sc = search(encode(encoder, texts, d["query_max_tokens"], d["batch_size"], normalize=True),
                          items, data.pools[s], d["topk"])

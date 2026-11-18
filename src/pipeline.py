@@ -14,7 +14,9 @@ from src.runs import Run, load_run, log_metric, run_recall, save_run, write_run_
 from src.splits import load_dev_query_ids
 from src.utils import OUTPUT_DIR, SEED, STUDENT_ID, set_seed
 
-SPLITS = ("trainpart", "dev", "test")
+# test_seen: test와 같은 질의를 train 정답 상품 2만 개 안에서만 찾는 목록 (test 정답의 약 절반이 train 상품)
+SPLITS = ("trainpart", "dev", "test", "test_seen")
+LTR_SPLITS = ("dev", "test", "test_seen")  # 재정렬·LTR까지 가는 split
 # 결과 이름 → 그 결과를 만드는 스크립트 (앞 단계가 빠졌을 때 안내용)
 SCRIPT_OF = {"bm25": "stage_bm25", "dense_zs": "stage_dense_zeroshot", "dense_ft": "stage_dense_finetune",
              "candidates": "stage_candidates", "rerank": "stage_reranker", "ltr": "stage_ltr", "final": "stage_ltr"}
@@ -47,6 +49,7 @@ def load_data(cfg: dict, debug: bool = False, data_dir: Path | None = None,
     trainpart_gold = {q["item_id"] for q in queries["trainpart"]}
     if debug:
         catalog, queries = _debug_subset(catalog, queries, cfg["debug"])
+    queries["test_seen"] = queries["test"]
     item_ids = [item["item_id"] for item in catalog]
     pos = {iid: i for i, iid in enumerate(item_ids)}
     gold_idx = {s: np.array([pos.get(q.get("item_id"), -1) for q in qs], dtype=np.int64)
@@ -56,7 +59,9 @@ def load_data(cfg: dict, debug: bool = False, data_dir: Path | None = None,
     def mask(excluded: set[str]) -> np.ndarray:
         return pool_mask(len(item_ids), [pos[i] for i in excluded if i in pos] if exclude else [])
 
-    pools = {"trainpart": mask(set()), "dev": mask(trainpart_gold), "test": mask(all_train_gold)}
+    train_items = pool_mask(len(item_ids), [pos[i] for i in all_train_gold if i in pos])
+    pools = {"trainpart": mask(set()), "dev": mask(trainpart_gold), "test": mask(all_train_gold),
+             "test_seen": ~train_items}  # train 정답 상품만 True (exclude_train_items와 무관)
     return Data(catalog, item_ids, queries, gold_idx, pools)
 
 
@@ -100,12 +105,14 @@ class Stage:
     def run_path(self, name: str, split: str) -> Path:
         return self.cache_dir / f"{name}_{split}.npz"
 
-    def done(self, name: str, splits=SPLITS) -> bool:
-        """--force가 아니고 결과 파일이 모두 있으면 True → 단계 건너뛰기."""
-        if not self.force and all(self.run_path(name, s).exists() for s in splits):
+    def todo(self, name: str, splits=SPLITS) -> list[str]:
+        """아직 결과 파일이 없는 split 목록 (--force면 전부). 빈 목록이면 단계를 건너뛴다."""
+        missing = [s for s in splits if self.force or not self.run_path(name, s).exists()]
+        if not missing:
             print(f"[{name}] 결과가 이미 있어 건너뜀 (다시 계산하려면 --force)")
-            return True
-        return False
+        elif len(missing) < len(splits):
+            print(f"[{name}] 결과가 없는 split만 계산: {', '.join(missing)}")
+        return missing
 
     def save(self, name: str, split: str, run: Run) -> None:
         save_run(run, self.run_path(name, split))

@@ -12,4 +12,5 @@ python -m scripts.stage_dense_zeroshot "$@"  # [2a] dense zero-shot (GPU)
 python -m scripts.stage_dense_finetune "$@"  # [2b] bi-encoder fine-tuning (GPU)
 python -m scripts.stage_candidates "$@"      # [3] RRF 후보 (CPU)
 python -m scripts.stage_reranker "$@"        # [4] cross-encoder 재정렬 (GPU)
-python -m scripts.stage_ltr "$@"             # [5][6] LambdaMART + 후처리 → 제출 파일
+python -m scripts.stage_ltr "$@"             # [5][6] LambdaMART + 후처리 (새 상품 목록·train 상품 목록)
+python -m scripts.stage_merge "$@"           # [7] 두 목록 합치기 → 최종 제출 파일

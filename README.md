@@ -32,7 +32,7 @@ bash run_all.sh
 
 Output: `outputs/2022100114_final.csv`. The script validates the submission format (row count, order, 10 distinct catalog item IDs per row) before finishing.
 
-> Current status: the pipeline runs a random baseline to verify the end-to-end flow. It will be replaced by the final method.
+> Current status: the pipeline runs BM25 over the full 50,000-item catalog (parameters chosen on the dev split with `python -m scripts.bm25_tune`). It will be replaced by the final method.
 
 ## 4. Repository layout
 

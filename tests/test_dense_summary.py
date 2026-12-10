@@ -1,8 +1,10 @@
 import json
+import sys
 
 import pytest
 
 from scripts.dense_summary import best_epoch, clears_min_gain, main, next_run, pick_length, submission_files
+from scripts.dense_train import parse_args, run_name
 
 
 def test_best_epoch_takes_highest_recall_and_earliest_on_tie():
@@ -95,3 +97,15 @@ def test_submission_files_lists_dense_csvs_without_debug(tmp_path, monkeypatch):
                  "dense_zeroshot_debug_256.csv", "bm25.csv"):
         (folder / name).write_text("x", encoding="utf-8")
     assert submission_files() == ["dense_listwise_512_trainpart.csv", "dense_zeroshot_256.csv"]
+
+
+def test_next_run_names_match_dense_train_outputs(monkeypatch):
+    # next_run이 "끝났는지" 확인하는 이름 = dense_train이 실제로 쓰는 metrics 파일 이름이어야 한다 (아니면 같은 실행을 반복)
+    fulls = {**GRID, "dense_pointwise_384_full": DONE, "dense_listwise_512_full": DONE}
+    states = [GRID, {**GRID, "dense_pointwise_384_full": DONE}, fulls,
+              {**fulls, "dense_listwise_512_aug": trainpart_run(0.605, epoch=3)}]
+    for runs in states:
+        name, args = next_run(loader(runs))
+        monkeypatch.setattr(sys, "argv", ["dense_train", *args])
+        a = parse_args()
+        assert name == run_name(a.loss, a.item_len, a.augment, debug=False) + ("_full" if a.data == "full" else "")

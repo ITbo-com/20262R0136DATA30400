@@ -13,7 +13,7 @@ from src.utils import OUTPUT_DIR
 
 
 def run_logged(cmd: list[str], log_path: Path) -> None:
-    """명령을 실행하며 출력을 화면과 로그 파일(이어 붙이기)에 함께 쓴다 (셸의 `| tee -a`). 실패하면 그 종료 코드로 멈춘다."""
+    """명령을 실행하며 출력을 화면과 로그 파일(이어 붙이기)에 함께 쓴다 (셸의 `| tee -a`). 실패하면 이유를 남기고 멈춘다."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as log, \
             subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -23,8 +23,16 @@ def run_logged(cmd: list[str], log_path: Path) -> None:
             sys.stdout.flush()
             log.write(line)
             log.flush()
+        proc.wait()
+        if proc.returncode != 0:
+            # 음수 = 신호로 강제 종료 (-9: 메모리 부족으로 OS가 죽였을 가능성). 이때는 traceback이 없으므로 여기서 남긴다
+            reason = " (신호로 강제 종료 — -9면 메모리 부족 의심)" if proc.returncode < 0 else ""
+            msg = f"[followup] 실패: exit {proc.returncode}{reason}\n"
+            sys.stdout.write(msg)
+            log.write(msg)
     if proc.returncode != 0:
-        raise SystemExit(proc.returncode)
+        # 셸 관례: 신호 N으로 죽으면 종료 코드 128 + N
+        raise SystemExit(proc.returncode if proc.returncode > 0 else 128 - proc.returncode)
 
 
 def main() -> None:

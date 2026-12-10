@@ -15,9 +15,11 @@ def test_run_logged_tees_output_and_appends(tmp_path, capsys):
 
 
 def test_run_logged_stops_with_child_exit_code(tmp_path):
+    log = tmp_path / "run.log"
     with pytest.raises(SystemExit) as e:
-        run_logged([sys.executable, "-c", "raise SystemExit(3)"], tmp_path / "run.log")
+        run_logged([sys.executable, "-c", "raise SystemExit(3)"], log)
     assert e.value.code == 3
+    assert "실패: exit 3" in log.read_text(encoding="utf-8")     # 왜 멈췄는지 로그에 남는다
 
 
 def test_main_runs_steps_until_done(monkeypatch):

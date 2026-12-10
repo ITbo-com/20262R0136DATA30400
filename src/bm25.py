@@ -3,8 +3,10 @@ import re
 from functools import lru_cache
 
 import nltk
+import numpy as np
 from nltk.corpus import stopwords
 from nltk.stem.snowball import SnowballStemmer
+from sklearn.feature_extraction.text import CountVectorizer
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _STEMMER = SnowballStemmer("english")
@@ -32,3 +34,48 @@ def tokenize(text: str, stem: bool = True) -> list[str]:
     """소문자 → 영숫자 덩어리만 추출 → 불용어 제거 → (선택) 스테밍."""
     words = [w for w in _WORD_RE.findall(text.lower()) if w not in STOP_WORDS]
     return [_stem(w) for w in words] if stem else words
+
+
+QUERY_TF_MODES = ("raw", "log", "binary")  # 질의 안에서 여러 번 나온 단어를 몇 번으로 칠지
+
+
+class BM25:
+    """Okapi BM25 검색기.
+
+    fit: 상품 문서들 → 가중치 행렬 W [상품 수 × 단어 수]를 미리 계산.
+    search: 질의들 → 질의 행렬 Q와 W를 곱해 점수 → 질의마다 상위 k개.
+    """
+
+    def __init__(self, k1: float = 1.2, b: float = 0.75, stem: bool = True, query_tf: str = "raw"):
+        if query_tf not in QUERY_TF_MODES:
+            raise ValueError(f"query_tf는 {QUERY_TF_MODES} 중 하나여야 함: {query_tf!r}")
+        self.k1 = k1              # tf 포화 정도: 클수록 같은 단어가 여러 번 나올 때 점수가 더 오래 오른다
+        self.b = b                # 길이 보정 정도: 0이면 보정 없음, 1이면 길이에 정비례해서 깎는다
+        self.stem = stem
+        self.query_tf = query_tf
+
+    def _analyze(self, text: str) -> list[str]:
+        return tokenize(text, stem=self.stem)
+
+    def fit(self, docs: list[str]) -> "BM25":
+        # [1] 단어 세기: 단어장(vocabulary_) + tf 행렬 [문서 수 × V] (0이 아닌 칸만 저장하는 희소 행렬)
+        self.vectorizer = CountVectorizer(analyzer=self._analyze, dtype=np.float32)
+        tf = self.vectorizer.fit_transform(docs).tocsr()
+        n_docs = tf.shape[0]
+
+        # [2] IDF: df(t) = 단어 t가 나온 문서 수 = 열마다 0이 아닌 칸의 개수
+        df = np.bincount(tf.indices, minlength=tf.shape[1])
+        self.idf = np.log(1 + (n_docs - df + 0.5) / (df + 0.5)).astype(np.float32)
+
+        # [3] 문서마다 길이 보정 값: k1 · (1 − b + b · 문서 길이 / 평균 길이)
+        doc_len = np.asarray(tf.sum(axis=1)).ravel()
+        norm = self.k1 * (1 - self.b + self.b * doc_len / doc_len.mean())
+
+        # [4] 0이 아닌 칸(tf.data)에만 공식 적용. rows[i] = tf.data[i]가 속한 문서 번호
+        rows = np.repeat(np.arange(n_docs), np.diff(tf.indptr))
+        counts = tf.data
+        tf.data = (self.idf[tf.indices] * counts * (self.k1 + 1)
+                   / (counts + norm[rows])).astype(np.float32)
+        self.weights = tf                  # W [문서 수 × V]
+        self._weights_t = tf.T.tocsr()     # Wᵀ [V × 문서 수]: search에서 매번 전치하지 않도록 미리 만든다
+        return self

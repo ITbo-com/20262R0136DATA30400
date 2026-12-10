@@ -1,6 +1,7 @@
 """Dense bi-encoder 학습 1회.
 
-  --data trainpart : train 18,000건으로 학습, epoch마다 dev 2,000건 채점, dev 최고 epoch 모델 저장
+  --data trainpart : train 18,000건으로 학습, epoch마다 dev 2,000건 채점, dev 최고 epoch 모델 저장 + 그 모델로 test 예측
+                     (outputs/submissions/<이름>_trainpart.csv)
   --data full      : train 20,000건 전부로 학습 → test 예측 → Kaggle 제출 파일
   --debug          : 작은 부분집합으로 흐름만 확인 (로컬 CPU 가능, 결과 이름에 _debug)
 
@@ -62,9 +63,13 @@ def dev_recall(model, tokenizer, dev: list[dict], item_embs, id_list: list[str],
 
 
 def write_test_submission(model, tokenizer, test: list[dict], item_embs, id_list: list[str],
-                          name: str, device) -> Path:
-    """test 질의 → 상위 10개 → outputs/submissions/<name>.csv → 형식 검사."""
-    q_embs = encode(model, query_ids(tokenizer, test), device=device)
+                          name: str, device, q_embs=None) -> Path:
+    """test 질의 → 상위 10개 → outputs/submissions/<name>.csv → 형식 검사.
+
+    q_embs: 이미 만든 test 질의 벡터 (zero-shot처럼 같은 모델로 여러 번 제출할 때 재사용). 없으면 여기서 인코딩.
+    """
+    if q_embs is None:
+        q_embs = encode(model, query_ids(tokenizer, test), device=device)
     ranked = ranked_item_ids(q_embs, item_embs, id_list, k=TOP_K)
     test_ids = [q["query_id"] for q in test]
     path = OUTPUT_DIR / "submissions" / f"{name}.csv"
@@ -128,6 +133,9 @@ def main() -> None:
             best.update(epoch=epoch, **metrics)
             model.save_pretrained(model_dir)
             tokenizer.save_pretrained(model_dir)
+            # 같은 모델·상품 벡터로 test도 예측해 둔다 (Kaggle에서 6개 설정을 모두 비교하려고, 약 1분)
+            best["submission"] = str(write_test_submission(model, tokenizer, test, item_embs, id_list,
+                                                           f"{name}_trainpart", device))
 
     result = train(model, tokenize_reviews(tokenizer, train_q), pos_tokens, special_ids(tokenizer), cfg,
                    device, tokenizer.pad_token_id, on_epoch_end)
@@ -135,7 +143,7 @@ def main() -> None:
     out = {"run": name, "data": args.data, "item_len": args.item_len, "n_train": len(train_q),
            "config": asdict(cfg), "epoch_losses": result["epoch_losses"], "bias": result["bias"]}
     if args.data == "trainpart":
-        out.update(history=history, best_epoch=best["epoch"],
+        out.update(history=history, best_epoch=best["epoch"], submission=best["submission"],
                    **{f"best_{k}": best[k] for k in ("recall@10", "recall@100")})
         metrics_path = OUTPUT_DIR / "metrics" / f"{name}.json"
     else:

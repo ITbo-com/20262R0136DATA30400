@@ -31,8 +31,7 @@ def main() -> None:
         results[length] = dev_recall(model, tokenizer, dev, item_embs, id_list, device)
         print(f"[zero-shot] 상품 {length}토큰: dev R@10 {results[length]['recall@10']:.4f}, "
               f"R@100 {results[length]['recall@100']:.4f}")
-        submissions[length] = write_test_submission(model, tokenizer, test, item_embs, id_list,
-                                                    f"{name}_{length}", device, q_embs=test_embs)
+        submissions[length] = write_test_submission(test_embs, item_embs, test, id_list, f"{name}_{length}")
 
     # 학습이 없고 세 길이를 이미 다 인코딩해 두었으므로 짧은 길이로 아낄 것이 없다 → dev 최고 길이 (동점이면 짧은 쪽)
     best = max(ITEM_LENS, key=lambda length: results[length]["recall@10"])

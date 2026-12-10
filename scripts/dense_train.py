@@ -62,14 +62,8 @@ def dev_recall(model, tokenizer, dev: list[dict], item_embs, id_list: list[str],
     return {f"recall@{k}": recall_at_k(preds, gold, k=k) for k in EVAL_KS}
 
 
-def write_test_submission(model, tokenizer, test: list[dict], item_embs, id_list: list[str],
-                          name: str, device, q_embs=None) -> Path:
-    """test 질의 → 상위 10개 → outputs/submissions/<name>.csv → 형식 검사.
-
-    q_embs: 이미 만든 test 질의 벡터 (zero-shot처럼 같은 모델로 여러 번 제출할 때 재사용). 없으면 여기서 인코딩.
-    """
-    if q_embs is None:
-        q_embs = encode(model, query_ids(tokenizer, test), device=device)
+def write_test_submission(q_embs, item_embs, test: list[dict], id_list: list[str], name: str) -> Path:
+    """test 질의 벡터 → 상위 10개 → outputs/submissions/<name>.csv → 형식 검사."""
     ranked = ranked_item_ids(q_embs, item_embs, id_list, k=TOP_K)
     test_ids = [q["query_id"] for q in test]
     path = OUTPUT_DIR / "submissions" / f"{name}.csv"
@@ -112,6 +106,7 @@ def main() -> None:
     row_of = {iid: i for i, iid in enumerate(id_list)}
     cat_tokens = item_ids(tokenizer, catalog, args.item_len)
     pos_tokens = [cat_tokens[row_of[q["item_id"]]] for q in train_q]
+    test_tok = query_ids(tokenizer, test)                 # test 질의 토큰은 한 번만 만든다 (예측할 때마다 재사용)
 
     cfg = TrainConfig(loss=args.loss, epochs=args.epochs, augment=args.augment)
     if args.debug:
@@ -134,8 +129,8 @@ def main() -> None:
             model.save_pretrained(model_dir)
             tokenizer.save_pretrained(model_dir)
             # 같은 모델·상품 벡터로 test도 예측해 둔다 (Kaggle에서 6개 설정을 모두 비교하려고, 약 1분)
-            best["submission"] = str(write_test_submission(model, tokenizer, test, item_embs, id_list,
-                                                           f"{name}_trainpart", device))
+            best["submission"] = str(write_test_submission(encode(model, test_tok, device=device), item_embs,
+                                                           test, id_list, f"{name}_trainpart"))
 
     result = train(model, tokenize_reviews(tokenizer, train_q), pos_tokens, special_ids(tokenizer), cfg,
                    device, tokenizer.pad_token_id, on_epoch_end)
@@ -150,7 +145,8 @@ def main() -> None:
         model.save_pretrained(model_dir)
         tokenizer.save_pretrained(model_dir)
         item_embs = encode(model, cat_tokens, device=device)
-        out["submission"] = str(write_test_submission(model, tokenizer, test, item_embs, id_list, name, device))
+        out["submission"] = str(write_test_submission(encode(model, test_tok, device=device), item_embs,
+                                                      test, id_list, name))
         metrics_path = OUTPUT_DIR / "metrics" / f"{name}_full.json"
     out["minutes"] = round((time.time() - start) / 60, 1)
     save_json(metrics_path, out)

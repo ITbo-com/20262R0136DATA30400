@@ -13,6 +13,11 @@ ITEM_LENS = (256, 384, 512)
 MIN_GAIN = 0.005   # 이보다 작은 차이는 시드에 따른 흔들림일 수 있다
 
 
+def clears_min_gain(diff: float) -> bool:
+    """diff ≥ MIN_GAIN인지. R@10은 1/2000 단위라 정확히 0.005 차이가 나올 수 있다 → 부동소수 오차를 반올림으로 없앤다."""
+    return round(diff, 6) >= MIN_GAIN
+
+
 def best_epoch(history: list[dict]) -> dict:
     """dev R@10이 가장 높은 epoch 기록 (동점이면 앞 epoch)."""
     return max(history, key=lambda h: (h["recall@10"], -h["epoch"]))
@@ -21,7 +26,7 @@ def best_epoch(history: list[dict]) -> dict:
 def pick_length(recalls: dict[int, float]) -> int:
     """dev R@10이 최고값과 MIN_GAIN 미만 차이인 길이 중 가장 짧은 것 (짧을수록 학습·인코딩이 싸다)."""
     top = max(recalls.values())
-    return min(length for length, r in recalls.items() if top - r < MIN_GAIN)
+    return min(length for length, r in recalls.items() if not clears_min_gain(top - r))
 
 
 def load_run(name: str) -> dict | None:
@@ -79,7 +84,7 @@ def main() -> None:
             aug_best = best_epoch(aug["history"])
             gain = aug_best["recall@10"] - top["recall@10"]
             print(f"\n② 증강: R@10 {aug_best['recall@10']:.4f} (증강 없음 대비 {gain:+.4f})")
-            if gain >= MIN_GAIN:
+            if clears_min_gain(gain):
                 print("  좋아졌으므로 full 재학습:")
                 print(f"  python -m scripts.dense_train --loss {top['loss']} --item-len {top['item_len']} "
                       f"--data full --epochs {aug_best['epoch']} --augment")

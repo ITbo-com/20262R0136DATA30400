@@ -1,7 +1,8 @@
-"""Dense 실험 결과 정리: ⓪ zero-shot + ① 6개 묶음 표(보고서용) → 손실별 최고 길이 → 다음에 칠 명령어.
+"""Dense 실험 결과 정리: ⓪ zero-shot + ① 6개 묶음 표(보고서용) → 손실별 최고 길이 → 다음 단계.
 
 실행: python -m scripts.dense_summary
 결과: 콘솔 표 + outputs/metrics/dense_grid.csv
+다음 단계(next_run)는 scripts/dense_followup.py가 자동으로 실행한다 (scripts/dense_all.sh).
 """
 import csv
 import json
@@ -34,6 +35,78 @@ def load_run(name: str) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+def grid_rows(load=load_run) -> list[dict]:
+    """① 6개 묶음 중 끝난 실행의 표 행: 손실, 길이, dev 최고 epoch와 그때 점수, 걸린 시간."""
+    rows = []
+    for loss in LOSSES:
+        for length in ITEM_LENS:
+            run = load(f"dense_{loss}_{length}")
+            if run is None:
+                continue
+            best = best_epoch(run["history"])
+            rows.append({"loss": loss, "item_len": length, "best_epoch": best["epoch"],
+                         "recall@10": best["recall@10"], "recall@100": best["recall@100"],
+                         "minutes": run["minutes"]})
+    return rows
+
+
+def finalists(rows: list[dict]) -> list[dict]:
+    """손실마다 세 길이가 다 끝났으면 pick_length로 고른 행 하나 → Kaggle 제출용 full 재학습 대상."""
+    out = []
+    for loss in LOSSES:
+        mine = [r for r in rows if r["loss"] == loss]
+        if len(mine) < len(ITEM_LENS):
+            continue
+        length = pick_length({r["item_len"]: r["recall@10"] for r in mine})
+        out.append(next(r for r in mine if r["item_len"] == length))
+    return out
+
+
+def top_finalist(final: list[dict]) -> dict:
+    """손실별 후보 중 dev R@10 최고 (동점이면 LOSSES 순서상 앞) → 증강 실험 대상."""
+    return max(final, key=lambda r: r["recall@10"])
+
+
+def augment_gain(top: dict, aug: dict) -> tuple[dict, float]:
+    """증강 실행의 dev 최고 epoch 기록, 그리고 증강 없는 같은 설정(top) 대비 R@10 향상폭."""
+    aug_best = best_epoch(aug["history"])
+    return aug_best, aug_best["recall@10"] - top["recall@10"]
+
+
+def train_args(loss: str, item_len: int, data: str, epochs: int | None = None, augment: bool = False) -> list[str]:
+    """scripts.dense_train 명령줄 인자 목록."""
+    args = ["--loss", loss, "--item-len", str(item_len), "--data", data]
+    if epochs is not None:
+        args += ["--epochs", str(epochs)]
+    if augment:
+        args.append("--augment")
+    return args
+
+
+def next_run(load=load_run) -> tuple[str, list[str]] | None:
+    """지금 결과 파일 상태에서 다음에 돌릴 (결과 이름, dense_train 인자). 다 끝났으면 None.
+
+    순서: 손실별 full 재학습 → 증강 trainpart (두 후보 중 dev 최고 설정) → 증강이 MIN_GAIN 이상 좋으면 증강 full 재학습.
+    결과 이름 = dense_train이 마지막에 쓰는 outputs/metrics/<이름>.json → 이 파일이 있으면 끝난 단계로 본다.
+    """
+    final = finalists(grid_rows(load))
+    if len(final) < len(LOSSES):
+        raise ValueError("① 6개 묶음이 아직 다 끝나지 않음 → scripts/dense_grid.sh부터 실행")
+    for r in final:
+        name = f"dense_{r['loss']}_{r['item_len']}_full"
+        if load(name) is None:
+            return name, train_args(r["loss"], r["item_len"], "full", epochs=r["best_epoch"])
+    top = top_finalist(final)
+    name = f"dense_{top['loss']}_{top['item_len']}_aug"
+    aug = load(name)
+    if aug is None:
+        return name, train_args(top["loss"], top["item_len"], "trainpart", augment=True)
+    aug_best, gain = augment_gain(top, aug)
+    if clears_min_gain(gain) and load(f"{name}_full") is None:
+        return f"{name}_full", train_args(top["loss"], top["item_len"], "full", epochs=aug_best["epoch"], augment=True)
+    return None
+
+
 def main() -> None:
     zeroshot = load_run("dense_zeroshot")
     if zeroshot:
@@ -41,19 +114,16 @@ def main() -> None:
             print(f"[zero-shot] 상품 {length}토큰: R@10 {r['recall@10']:.4f}, R@100 {r['recall@100']:.4f}")
         print(f"[zero-shot] 제출 길이: {zeroshot['best_item_len']}")
 
-    rows = []
+    rows = grid_rows()
+    by_key = {(r["loss"], r["item_len"]): r for r in rows}
     for loss in LOSSES:
         for length in ITEM_LENS:
-            run = load_run(f"dense_{loss}_{length}")
-            if run is None:
+            r = by_key.get((loss, length))
+            if r is None:
                 print(f"아직 없음: dense_{loss}_{length}")
                 continue
-            best = best_epoch(run["history"])
-            rows.append({"loss": loss, "item_len": length, "best_epoch": best["epoch"],
-                         "recall@10": best["recall@10"], "recall@100": best["recall@100"],
-                         "minutes": run["minutes"]})
-            print(f"[{loss:9s} {length}] best epoch {best['epoch']}: R@10 {best['recall@10']:.4f}, "
-                  f"R@100 {best['recall@100']:.4f} ({run['minutes']}분)")
+            print(f"[{loss:9s} {length}] best epoch {r['best_epoch']}: R@10 {r['recall@10']:.4f}, "
+                  f"R@100 {r['recall@100']:.4f} ({r['minutes']}분)")
     if rows:
         path = OUTPUT_DIR / "metrics" / "dense_grid.csv"
         with path.open("w", newline="", encoding="utf-8") as f:
@@ -62,34 +132,26 @@ def main() -> None:
             writer.writerows(rows)
         print(f"표 저장: {path}")
 
-    finalists = []
-    for loss in LOSSES:
-        mine = [r for r in rows if r["loss"] == loss]
-        if len(mine) < len(ITEM_LENS):
-            continue
-        length = pick_length({r["item_len"]: r["recall@10"] for r in mine})
-        finalists.append(next(r for r in mine if r["item_len"] == length))
-    if finalists:
-        print("\nKaggle 제출용 full 재학습 (손실별 최고 길이, dev 최고 epoch 수):")
-        for r in finalists:
-            print(f"  python -m scripts.dense_train --loss {r['loss']} --item-len {r['item_len']} "
-                  f"--data full --epochs {r['best_epoch']}")
-        top = max(finalists, key=lambda r: r["recall@10"])
-        aug = load_run(f"dense_{top['loss']}_{top['item_len']}_aug")
-        if aug is None:
-            print("\n② 증강 실험 (trainpart):")
-            print(f"  python -m scripts.dense_train --loss {top['loss']} --item-len {top['item_len']} "
-                  f"--data trainpart --augment")
-        else:
-            aug_best = best_epoch(aug["history"])
-            gain = aug_best["recall@10"] - top["recall@10"]
-            print(f"\n② 증강: R@10 {aug_best['recall@10']:.4f} (증강 없음 대비 {gain:+.4f})")
-            if clears_min_gain(gain):
-                print("  좋아졌으므로 full 재학습:")
-                print(f"  python -m scripts.dense_train --loss {top['loss']} --item-len {top['item_len']} "
-                      f"--data full --epochs {aug_best['epoch']} --augment")
-            else:
-                print(f"  {MIN_GAIN} 미만 → 증강은 채택하지 않음")
+    final = finalists(rows)
+    if len(final) < len(LOSSES):
+        return
+    print("\nKaggle 제출용 (손실별 최고 길이, dev 최고 epoch 수만큼 train 20,000건으로 재학습):")
+    for r in final:
+        name = f"dense_{r['loss']}_{r['item_len']}"
+        status = "완료" if load_run(f"{name}_full") is not None else "아직"
+        print(f"  {name}: {r['best_epoch']} epoch → outputs/submissions/{name}.csv ({status})")
+    top = top_finalist(final)
+    aug = load_run(f"dense_{top['loss']}_{top['item_len']}_aug")
+    if aug is not None:
+        aug_best, gain = augment_gain(top, aug)
+        verdict = "채택 → full 재학습" if clears_min_gain(gain) else f"{MIN_GAIN} 미만 → 채택 안 함"
+        print(f"\n② 증강 ({top['loss']} {top['item_len']}): R@10 {aug_best['recall@10']:.4f} "
+              f"(증강 없음 대비 {gain:+.4f}) → {verdict}")
+    step = next_run()
+    if step is None:
+        print("\n모든 단계 완료 → outputs/submissions/의 dense_*.csv (_debug 제외)를 Kaggle에 제출")
+    else:
+        print(f"\n다음 실행 (scripts/dense_all.sh가 자동으로 함): python -m scripts.dense_train {' '.join(step[1])}")
 
 
 if __name__ == "__main__":

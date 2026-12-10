@@ -8,6 +8,8 @@ from nltk.corpus import stopwords
 from nltk.stem.snowball import SnowballStemmer
 from sklearn.feature_extraction.text import CountVectorizer
 
+from src.retrieval import top_k
+
 _WORD_RE = re.compile(r"[a-z0-9]+")
 _STEMMER = SnowballStemmer("english")
 
@@ -79,3 +81,27 @@ class BM25:
         self.weights = tf                  # W [문서 수 × V]
         self._weights_t = tf.T.tocsr()     # Wᵀ [V × 문서 수]: search에서 매번 전치하지 않도록 미리 만든다
         return self
+
+    def _query_matrix(self, queries: list[str]):
+        """질의들 → Q [질의 수 × V]. 단어장에 없는 단어(상품 문서에 한 번도 안 나온 단어)는 버려진다."""
+        q = self.vectorizer.transform(queries).tocsr()   # 칸 값 = 질의 안에서 그 단어가 나온 횟수
+        if self.query_tf == "log":
+            q.data = np.log1p(q.data)
+        elif self.query_tf == "binary":
+            q.data = np.ones_like(q.data)
+        return q
+
+    def search(self, queries: list[str], k: int, batch_size: int = 250) -> tuple[np.ndarray, np.ndarray]:
+        """질의마다 점수 상위 k개의 (문서 행 번호, 점수). 둘 다 [질의 수 × k], 점수 내림차순.
+
+        점수표 [질의 수 × 문서 수]는 밀집 행렬이라 2만 질의를 한꺼번에 만들면 메모리가 부족하다
+        → batch_size개씩 계산하고 상위 k개만 남긴다 (250개 묶음 ≈ 최대 200MB).
+        """
+        all_indices, all_scores = [], []
+        for start in range(0, len(queries), batch_size):
+            q = self._query_matrix(queries[start:start + batch_size])
+            scores = (q @ self._weights_t).toarray()     # [묶음 크기 × 문서 수]
+            indices, values = top_k(scores, k)
+            all_indices.append(indices)
+            all_scores.append(values)
+        return np.vstack(all_indices), np.vstack(all_scores)

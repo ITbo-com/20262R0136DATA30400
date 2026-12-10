@@ -71,3 +71,53 @@ def test_weight_is_zero_for_absent_word():
 def test_invalid_query_tf_is_rejected():
     with pytest.raises(ValueError):
         BM25(query_tf="square")
+
+
+# ---------- search ----------
+
+def scores_by_doc(bm25: BM25, query: str) -> dict[int, float]:
+    """질의 1개 → {문서 번호: 점수} (문서 전부)."""
+    indices, scores = bm25.search([query], k=len(DOCS))
+    return dict(zip(indices[0].tolist(), scores[0].tolist()))
+
+
+def test_search_ranks_matching_doc_first():
+    indices, scores = fitted().search(["apple"], k=2)
+    # apple이 두 번 나온 d1 > 한 번 나온 d0, 점수는 내림차순
+    assert indices.tolist() == [[1, 0]]
+    assert scores[0, 0] > scores[0, 1] > 0
+
+
+def test_raw_query_tf_multiplies_by_count():
+    bm25 = fitted(query_tf="raw")
+    s = scores_by_doc(bm25, "red red red green")
+    assert s[0] == pytest.approx(3 * bm25.weights[0, col(bm25, "red")], rel=1e-5)
+
+
+def test_log_query_tf_uses_log1p_of_count():
+    bm25 = fitted(query_tf="log")
+    s = scores_by_doc(bm25, "red red red green")
+    assert s[0] == pytest.approx(math.log1p(3) * bm25.weights[0, col(bm25, "red")], rel=1e-5)
+
+
+def test_query_tf_changes_ranking():
+    # red 3번 + green 1번: raw는 red 문서(d0, d2)가 위, binary는 드문 단어 green이 있는 d1이 1등
+    raw_indices, _ = fitted(query_tf="raw").search(["red red red green"], k=3)
+    binary_indices, _ = fitted(query_tf="binary").search(["red red red green"], k=3)
+    assert raw_indices[0, -1] == 1
+    assert binary_indices[0, 0] == 1
+
+
+def test_unknown_words_give_zero_scores_without_error():
+    indices, scores = fitted().search(["banana kiwi"], k=2)
+    assert indices.shape == (1, 2)
+    assert np.all(scores == 0)
+
+
+def test_batching_does_not_change_results():
+    bm25 = fitted()
+    queries = ["apple", "red car", "red apple"]   # 동점이 없는 질의들
+    one_by_one = bm25.search(queries, k=3, batch_size=1)
+    all_at_once = bm25.search(queries, k=3, batch_size=250)
+    assert np.array_equal(one_by_one[0], all_at_once[0])
+    assert np.allclose(one_by_one[1], all_at_once[1])

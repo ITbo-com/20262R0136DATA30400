@@ -14,7 +14,7 @@ from src.text import item_text, query_text
 from src.utils import OUTPUT_DIR, SEED, TOP_K, set_seed
 
 # 최종 파라미터 (dev 실험 scripts.bm25_tune으로 고른 값을 옮겨 적는다)
-PARAMS = {"k1": 1.2, "b": 0.75, "stem": True, "query_tf": "raw"}
+PARAMS = {"k1": 3.0, "b": 1.0, "stem": True, "query_tf": "raw"}
 # Recall@10: 공식 지표 / Recall@100: 다음 단계 후보 생성기로서의 실력
 EVAL_KS = (10, 100)
 

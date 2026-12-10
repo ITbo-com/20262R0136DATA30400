@@ -60,3 +60,10 @@ def test_train_calls_epoch_callback_with_epoch_and_loss():
     train(tiny_bert(), TOY_REVIEWS, TOY_ITEMS, SPECIAL, toy_config(epochs=2),
           on_epoch_end=lambda epoch, loss: seen.append((epoch, isinstance(loss, float))))
     assert seen == [(1, True), (2, True)]
+
+
+def test_pointwise_bias_starts_from_init_bias(monkeypatch):
+    # b 학습률 0 → b는 첫 배치에서 init_bias가 정한 값 그대로 남아야 한다
+    monkeypatch.setattr("src.train_dense.init_bias", lambda scores: 7.0)
+    result = train(tiny_bert(), TOY_REVIEWS, TOY_ITEMS, SPECIAL, toy_config(loss="pointwise", epochs=1, bias_lr=0.0))
+    assert result["bias"] == pytest.approx(7.0)

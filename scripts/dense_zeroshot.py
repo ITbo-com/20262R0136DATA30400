@@ -6,7 +6,7 @@
 import argparse
 import time
 
-from scripts.dense_summary import ITEM_LENS, pick_length
+from scripts.dense_summary import ITEM_LENS
 from scripts.dense_train import device_name, dev_recall, load_splits, save_json, write_test_submission
 from src.dense import MODEL_NAME, encode, item_ids, load_model
 from src.utils import OUTPUT_DIR, SEED, set_seed
@@ -31,7 +31,8 @@ def main() -> None:
         print(f"[zero-shot] 상품 {length}토큰: dev R@10 {results[length]['recall@10']:.4f}, "
               f"R@100 {results[length]['recall@100']:.4f}")
 
-    best = pick_length({length: r["recall@10"] for length, r in results.items()})
+    # 학습이 없고 세 길이를 이미 다 인코딩해 두었으므로 짧은 길이로 아낄 것이 없다 → dev 최고 길이 (동점이면 짧은 쪽)
+    best = max(ITEM_LENS, key=lambda length: results[length]["recall@10"])
     print(f"[zero-shot] 제출 길이: {best}")
     path = write_test_submission(model, tokenizer, test, item_embs[best], id_list, name, device)
     save_json(OUTPUT_DIR / "metrics" / f"{name}.json",

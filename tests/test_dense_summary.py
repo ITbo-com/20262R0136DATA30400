@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts.dense_summary import best_epoch, clears_min_gain, main, next_run, pick_length
+from scripts.dense_summary import best_epoch, clears_min_gain, main, next_run, pick_length, submission_files
 
 
 def test_best_epoch_takes_highest_recall_and_earliest_on_tie():
@@ -85,3 +85,13 @@ def test_main_prints_table_and_next_step(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "python -m scripts.dense_train --loss pointwise --item-len 384 --data full --epochs 2" in out
     assert (tmp_path / "metrics" / "dense_grid.csv").read_text(encoding="utf-8").count("\n") == 7
+
+
+def test_submission_files_lists_dense_csvs_without_debug(tmp_path, monkeypatch):
+    monkeypatch.setattr("scripts.dense_summary.OUTPUT_DIR", tmp_path)
+    folder = tmp_path / "submissions"
+    folder.mkdir()
+    for name in ("dense_zeroshot_256.csv", "dense_listwise_512_trainpart.csv", "dense_listwise_512_debug.csv",
+                 "dense_zeroshot_debug_256.csv", "bm25.csv"):
+        (folder / name).write_text("x", encoding="utf-8")
+    assert submission_files() == ["dense_listwise_512_trainpart.csv", "dense_zeroshot_256.csv"]

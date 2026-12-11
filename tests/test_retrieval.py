@@ -35,7 +35,7 @@ def test_run_file_roundtrip(tmp_path):
 
 def test_load_run_rejects_other_query_order(tmp_path):
     save_run(tmp_path / "x.npz", np.zeros((2, 1)), np.zeros((2, 1)), ["q1", "q2"])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="순서가 기대와 다름"):
         load_run(tmp_path / "x.npz", ["q2", "q1"])
 
 
@@ -48,5 +48,18 @@ def test_embedding_file_roundtrip(tmp_path):
 
 def test_load_embeddings_rejects_other_ids(tmp_path):
     save_embeddings(tmp_path / "e.npz", np.zeros((2, 2)), ["I1", "I2"])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="순서가 기대와 다름"):
         load_embeddings(tmp_path / "e.npz", ["I1", "I2", "I3"])
+
+
+def test_save_run_rejects_misaligned_arrays(tmp_path):
+    with pytest.raises(ValueError):
+        save_run(tmp_path / "x.npz", np.zeros((3, 2)), np.zeros((3, 2)), ["q1", "q2"])   # 질의 3줄, ID 2개
+    with pytest.raises(ValueError):
+        save_run(tmp_path / "x.npz", np.zeros((2, 2)), np.zeros((2, 3)), ["q1", "q2"])   # rows·scores 모양 다름
+
+
+def test_save_embeddings_rejects_misaligned_ids(tmp_path):
+    with pytest.raises(ValueError):
+        save_embeddings(tmp_path / "e.npz", np.zeros((3, 2)), ["I1", "I2"])
+

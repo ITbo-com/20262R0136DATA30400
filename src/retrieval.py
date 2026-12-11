@@ -35,7 +35,12 @@ def _load_npz(path: Path, id_key: str, expected_ids: list[str], keys: tuple[str,
 
 def save_run(path: Path, rows: np.ndarray, scores: np.ndarray, query_ids: list[str]) -> None:
     """순위표 저장: rows [질의 수 × 깊이] catalog 행 번호(int32, 1등부터), scores 원래 점수(float32), query_ids 줄 순서."""
-    _save_npz(path, rows=rows.astype(np.int32), scores=scores.astype(np.float32), query_ids=np.asarray(query_ids))
+    # 모양이 어긋난 채 저장되면 나중에 zip()에서 조용히 잘리므로 저장할 때 막는다
+    if rows.shape != scores.shape or rows.shape[0] != len(query_ids):
+        raise ValueError(f"rows {rows.shape}, scores {scores.shape}, query_ids {len(query_ids)}개: 모양이 맞지 않음")
+    # dtype=str: Series·object 배열이 pickle로 저장되어 읽을 때 터지는 일을 막는다
+    _save_npz(path, rows=rows.astype(np.int32), scores=scores.astype(np.float32),
+              query_ids=np.asarray(query_ids, dtype=str))
 
 
 def load_run(path: Path, expected_query_ids: list[str]) -> tuple[np.ndarray, np.ndarray]:
@@ -46,7 +51,9 @@ def load_run(path: Path, expected_query_ids: list[str]) -> tuple[np.ndarray, np.
 
 def save_embeddings(path: Path, embs: np.ndarray, ids: list[str]) -> None:
     """벡터 저장: embs [개수 × 768] float32, ids = 줄 순서대로 item_id 또는 query_id."""
-    _save_npz(path, embs=embs.astype(np.float32), ids=np.asarray(ids))
+    if embs.shape[0] != len(ids):
+        raise ValueError(f"embs {embs.shape}, ids {len(ids)}개: 개수가 맞지 않음")
+    _save_npz(path, embs=embs.astype(np.float32), ids=np.asarray(ids, dtype=str))
 
 
 def load_embeddings(path: Path, expected_ids: list[str]) -> np.ndarray:

@@ -63,8 +63,12 @@ def train(model, review_ids: list[list[list[int]]], gold: np.ndarray, cand_rows:
     """
     if cfg.layout not in LAYOUTS:
         raise ValueError(f"layout은 {LAYOUTS} 중 하나: {cfg.layout!r}")
+    if cfg.layout == "single" and len({len(r) for r in review_ids}) != 1:
+        raise ValueError(f"single: 질의마다 리뷰 수가 같아야 함 (점수표 모양): {sorted({len(r) for r in review_ids})}")
     n, qs = len(review_ids), cfg.queries_per_step
     steps_per_epoch = n // qs                     # 마지막 덜 찬 묶음은 버림 → 매 step 점수표 모양 일정
+    if steps_per_epoch == 0:
+        raise ValueError(f"질의 {n}개 < 한 step의 질의 {qs}개 → 학습할 step이 없음")
     total = steps_per_epoch * cfg.epochs
     warmup = math.ceil(total * cfg.warmup_ratio)
     optimizer = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
@@ -87,14 +91,15 @@ def train(model, review_ids: list[list[list[int]]], gold: np.ndarray, cand_rows:
             logits = pair_logits(model, ids.to(device), types.to(device), mask.to(device), device)
             scores = logits.view(len(idx), cfg.group_size, -1).mean(dim=2)       # single: 리뷰 점수 평균
             loss = group_listwise_loss(scores)
-            if not torch.isfinite(loss):                                        # 발산 → 몇 시간 GPU를 버리기 전에 멈춘다
+            value = loss.item()                                                 # GPU 동기화는 step마다 한 번만
+            if not math.isfinite(value):                                        # 발산 → 몇 시간 GPU를 버리기 전에 멈춘다
                 raise RuntimeError(f"손실이 NaN/inf (epoch {epoch}, step {step + 1}/{steps_per_epoch}) → 학습 발산")
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
             optimizer.step()
             scheduler.step()
-            losses.append(loss.item())
+            losses.append(value)
         epoch_losses.append(float(np.mean(losses)))
         if on_epoch_end is not None:
             on_epoch_end(epoch, epoch_losses[-1])

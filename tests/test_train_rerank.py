@@ -1,7 +1,11 @@
 import numpy as np
 import pytest
+import torch
 
+from src.losses import group_listwise_loss
+from src.rerank import score, single_inputs
 from src.train_rerank import RerankConfig, check_groups, epoch_negatives, sample_negatives, train
+from src.utils import SEED
 from tests.test_rerank import SPECIAL, tiny_cross_encoder
 
 # 장난감 데이터: 질의 i의 리뷰는 토큰 10+i, 정답 상품 i도 토큰 10+i → 짝을 맞히는 법을 쉽게 배울 수 있다
@@ -42,6 +46,7 @@ def test_epoch_negatives_are_reproducible_and_change_every_epoch():
     assert np.array_equal(first, epoch_negatives(cands, gold, cfg, epoch=1))      # 같은 epoch → 같은 오답 (시드 42 + epoch)
     assert not np.array_equal(first, epoch_negatives(cands, gold, cfg, epoch=2))  # epoch마다 새로
     assert not (first == gold[:, None]).any()
+    assert all(np.isin(first[i], cands[i, :200]).all() for i in range(5))   # 정답이 상위 200 밖이어도 오답은 상위 200 안에서만
 
 
 def test_check_groups_stops_when_the_answer_is_also_a_negative():
@@ -75,3 +80,34 @@ def test_train_stops_on_non_finite_loss(monkeypatch):
     monkeypatch.setattr("src.train_rerank.group_listwise_loss", lambda scores: scores.sum() * float("nan"))
     with pytest.raises(RuntimeError):
         train(tiny_cross_encoder(), TOY_REVIEWS, TOY_GOLD, TOY_CANDS, TOY_ITEMS, SPECIAL, toy_config(epochs=1))
+
+
+def test_train_scores_each_group_in_order(monkeypatch):
+    # 점수표의 각 행 = 그 질의의 그룹 (0번 칸 = 정답), 순서 그대로
+    reviews = [[[10 + i], [20 + i]] for i in range(N_QUERIES)]
+    captured = []
+
+    def spy(scores):
+        captured.append(scores.detach().clone())
+        return group_listwise_loss(scores)
+
+    monkeypatch.setattr("src.train_rerank.group_listwise_loss", spy)
+    model = tiny_cross_encoder()
+    cfg = toy_config(epochs=1, layout="single", lr=0.0)
+    train(model, reviews, TOY_GOLD, TOY_CANDS, TOY_ITEMS, SPECIAL, cfg)
+
+    negs = epoch_negatives(TOY_CANDS, TOY_GOLD, cfg, 1)
+    order = torch.randperm(N_QUERIES, generator=torch.Generator().manual_seed(SEED)).tolist()
+    idx = order[:cfg.queries_per_step]
+    expected = np.array([[score(model, single_inputs(reviews[q], TOY_ITEMS[row], SPECIAL, cfg.max_len, cfg.review_share)).mean()
+                          for row in np.concatenate([[TOY_GOLD[q]], negs[q]])] for q in idx])
+    assert np.allclose(captured[0].numpy(), expected, atol=1e-5)
+
+
+def test_train_rejects_uneven_reviews_and_too_few_queries():
+    uneven = [list(r) for r in TOY_REVIEWS]
+    uneven[0] = [[10], [10], [10]]                  # 질의 0만 리뷰 3개 (나머지 2개)
+    with pytest.raises(ValueError):
+        train(tiny_cross_encoder(), uneven, TOY_GOLD, TOY_CANDS, TOY_ITEMS, SPECIAL, toy_config(layout="single"))
+    with pytest.raises(ValueError):
+        train(tiny_cross_encoder(), TOY_REVIEWS[:2], TOY_GOLD[:2], TOY_CANDS[:2], TOY_ITEMS, SPECIAL, toy_config())

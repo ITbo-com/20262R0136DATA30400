@@ -30,6 +30,8 @@ def test_choose_takes_the_smallest_k_within_0005_and_the_larger_alpha_on_ties():
 def test_choose_moves_to_a_deeper_k_when_the_gap_reaches_0005():
     rows = [row("joint", 100, 0.9, 1400 / 2000), row("joint", 200, 0.7, 1410 / 2000), row("joint", 300, 1.0, 1412 / 2000)]
     assert choose(rows) == rows[1]          # K 100은 12/2000 차이 → 탈락, K 200은 2/2000 차이 → 고름
+    rows2 = [row("joint", 100, 0.9, 1400 / 2000), row("joint", 200, 0.7, 1410 / 2000)]
+    assert choose(rows2) == rows2[1]   # 정확히 10/2000 = 0.005 차이 → K 100 탈락
 
 
 def test_pick_winner_needs_a_0005_gain_for_single():
@@ -59,3 +61,9 @@ def test_run2_estimate_adds_test_scoring_and_full_training():
                             "loser_test_trainpart": 5.0}
     assert (est["total_hours"], est["total_krw"]) == (7.33, 15583)
     assert (est["skip_loser_hours"], est["skip_loser_krw"]) == (2.33, 4958)
+    # single이 이기면: single test 36,000 × 200 × 5 ÷ 2,000 = 18,000초 = 5시간 (trainpart·full 모델 각각)
+    # full 학습 0.33시간 (같은 기록), 진 joint test 36,000 × 100 ÷ 1,000 = 1시간 → 합계 5 + 0.33 + 5 + 1 = 11.33시간
+    est = run2_estimate(chosen, metrics, "single", n_test=36000)
+    assert est["hours"] == {"winner_test_trainpart": 5.0, "winner_full_train": 0.33, "winner_test_full": 5.0,
+                            "loser_test_trainpart": 1.0}
+    assert est["total_hours"] == 11.33

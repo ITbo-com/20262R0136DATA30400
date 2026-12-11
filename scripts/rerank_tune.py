@@ -93,7 +93,10 @@ def main() -> None:
     p.add_argument("--debug", action="store_true")
     args = p.parse_args()
     set_seed(SEED)
-    catalog, _, dev, _ = load_splits(args.debug)
+    # 예전 선택이 남아 있으면 검산이 실패해도 rerank_test.sh가 그 낡은 K·α로 GPU를 쓴다 → 먼저 지운다
+    choice_path(args.debug).unlink(missing_ok=True)
+    tune_path(args.debug).unlink(missing_ok=True)
+    catalog, _, dev, test = load_splits(args.debug)
     gold = gold_rows(dev, [item["item_id"] for item in catalog])
     dev_ids = [q["query_id"] for q in dev]
     cand_rows, cand_scores = load_candidates("dev", dev, args.debug, max(KS))
@@ -136,8 +139,10 @@ def main() -> None:
     gap = chosen["single"]["recall@10"] - chosen["joint"]["recall@10"]
     print(f"하이브리드(재순위화 전) R@10 {hybrid_r10:.4f}")
     print(f"승자: {winner} (single − joint = {gap:+.4f}, 기준 0.005)")
+    best = {layout: max(r["recall@10"] for r in table if r["layout"] == layout) for layout in LAYOUTS}
+    print(f"  (참고: 각 방식 최고점끼리 single − joint = {best['single'] - best['joint']:+.4f}; 승자는 고른 K·α끼리 비교)")
 
-    estimate = run2_estimate(chosen, metrics, winner)
+    estimate = run2_estimate(chosen, metrics, winner, n_test=len(test))
     print(f"실행 2 예상: {estimate['total_hours']}시간 ≈ {estimate['total_krw']:,}원 "
           f"(--skip-loser면 {estimate['skip_loser_hours']}시간 ≈ {estimate['skip_loser_krw']:,}원) {estimate['hours']}")
     layouts = {}
@@ -146,6 +151,7 @@ def main() -> None:
         layouts[layout] = {"K": c["K"], "alpha": c["alpha"], "recall@10": c["recall@10"],
                            "recall@10_alpha1": alone["recall@10"], "best_epoch": metrics[layout]["best_epoch"]}
     save_json(choice_path(args.debug), {"hybrid_recall@10": hybrid_r10, "winner": winner, "layouts": layouts,
+                                        "best_gap_single_minus_joint": best["single"] - best["joint"],
                                         "run2_estimate": estimate})
     print(f"선택 저장: {choice_path(args.debug)} → rerank_predict가 읽는다")
 

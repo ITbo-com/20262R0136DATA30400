@@ -77,6 +77,14 @@ def test_batching_does_not_change_fusion():
     assert np.array_equal(a[0], b[0])
 
 
+def test_rrf_breaks_exact_ties_by_row_number():
+    # α = 0.5: BM25에만 있는 1등(5)과 Dense에만 있는 1등(3)은 점수가 정확히 같다 → 행 번호가 작은 쪽이 앞
+    bm25 = as_run([5, 1], [2, 1])
+    dense = as_run([3, 0], [2, 1])
+    rows, _ = rrf([bm25, dense], [0.5, 0.5], k=60, top=4, n_items=6)
+    assert rows.tolist() == [[3, 5, 0, 1]]
+
+
 # ---------- CC (min-max 정규화 점수의 가중합) ----------
 
 def test_convex_matches_hand_calculation():

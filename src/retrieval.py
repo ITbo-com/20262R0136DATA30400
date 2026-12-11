@@ -7,14 +7,24 @@ def top_k(scores: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
     """점수표 [질의 수 × 문서 수] → 질의마다 상위 k개의 (열 번호, 점수). 둘 다 [질의 수 × k], 내림차순.
 
     1) argpartition: 큰 값 k개를 앞쪽 k칸에 모은다 (k개 안의 순서는 뒤죽박죽). 전체 정렬보다 훨씬 빠르다.
-    2) 그 k개만 argsort로 내림차순 정렬한다.
+    2) k등 점수와 같은 칸이 k개 밖에도 있으면 (경계 동점) 누가 뽑힐지는 argpartition 구현 마음대로다
+       → 그런 줄만 다시 고른다: 더 큰 칸 전부 + 같은 칸은 열 번호가 작은 것부터.
+    3) 고른 k개를 (점수 내림차순, 같으면 열 번호 오름차순)으로 정렬한다.
+    → 동점은 언제나 열 번호가 작은 쪽이 앞: 컴퓨터·numpy 버전이 달라도 같은 결과 (RRF α = 0.5는 정확한 동점이 흔하다).
     """
     n_docs = scores.shape[1]
     if not 1 <= k <= n_docs:
         raise ValueError(f"k는 1 이상 문서 수({n_docs}) 이하여야 함: {k}")
     part = np.argpartition(-scores, k - 1, axis=1)[:, :k]
     part_scores = np.take_along_axis(scores, part, axis=1)
-    order = np.argsort(-part_scores, axis=1, kind="stable")
+    kth = part_scores.min(axis=1)                                     # 질의마다 k등 점수
+    cut_tie = (scores == kth[:, None]).sum(axis=1) > (part_scores == kth[:, None]).sum(axis=1)
+    for i in np.flatnonzero(cut_tie):                                 # 경계 동점인 줄만 (보통 일부)
+        above = np.flatnonzero(scores[i] > kth[i])
+        tied = np.flatnonzero(scores[i] == kth[i])[: k - len(above)]
+        part[i] = np.concatenate([above, tied])
+        part_scores[i] = scores[i, part[i]]
+    order = np.lexsort((part, -part_scores), axis=-1)                 # 마지막 키가 1순위: 점수 내림차순 → 열 번호
     return np.take_along_axis(part, order, axis=1), np.take_along_axis(part_scores, order, axis=1)
 
 

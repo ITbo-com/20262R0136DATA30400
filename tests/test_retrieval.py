@@ -22,6 +22,23 @@ def test_top_k_rejects_k_larger_than_columns():
         top_k(np.zeros((1, 3)), k=4)
 
 
+def test_top_k_breaks_ties_by_column_number():
+    # 동점은 열 번호가 작은 쪽이 앞 (컴퓨터·numpy 버전과 무관하게 같은 결과)
+    scores = np.array([[1.0, 2.0, 2.0, 2.0, 0.0],
+                       [2.0, 2.0, 3.0, 2.0, 2.0]])
+    indices, values = top_k(scores, k=2)
+    assert indices.tolist() == [[1, 2], [2, 0]]
+    assert values.tolist() == [[2.0, 2.0], [3.0, 2.0]]
+
+
+def test_top_k_tie_order_matches_full_sort():
+    # 점수가 0~4 정수뿐이라 동점투성이: (점수 내림차순, 열 번호 오름차순) 전체 정렬의 앞 k개와 같아야 한다
+    scores = np.random.default_rng(0).integers(0, 5, (30, 200)).astype(np.float32)
+    indices, _ = top_k(scores, k=50)
+    for row, got in zip(scores, indices):
+        assert got.tolist() == np.lexsort((np.arange(200), -row))[:50].tolist()
+
+
 # ---------- 순위표·벡터 파일 ----------
 
 def test_run_file_roundtrip(tmp_path):

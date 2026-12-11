@@ -24,6 +24,17 @@ def test_item_text_cleans_html():
     assert item_text(item) == "Mug Set | A & B"
 
 
+def test_item_text_can_repeat_title():
+    # 강화 BM25: 제목 단어의 tf를 3배로 → 제목 쪽으로 기울인다
+    item = {"item_id": "I1", "title": "Mug", "store": "Acme", "features": "Ceramic", "description": "Big mug"}
+    assert item_text(item, title_repeat=3) == "Mug | Mug | Mug | Acme | Ceramic | Big mug"
+
+
+def test_item_text_repeat_skips_empty_title():
+    item = {"item_id": "I1", "title": "", "store": "Acme", "features": "", "description": None}
+    assert item_text(item, title_repeat=3) == "Acme"
+
+
 # ---------- 질의(리뷰) 텍스트 ----------
 
 def test_review_texts_keeps_original_order_and_cleans():

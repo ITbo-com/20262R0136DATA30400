@@ -7,9 +7,14 @@ ITEM_FIELDS = ("title", "store", "features", "description")
 SEP = " | "  # 필드·리뷰 사이 구분자 (모델이 경계를 알아보게)
 
 
-def item_text(item: dict) -> str:
-    """상품 메타데이터 → 한 문자열. 비어 있거나 없는 필드는 건너뛴다."""
-    fields = (clean_text(item.get(name) or "") for name in ITEM_FIELDS)
+def item_text(item: dict, title_repeat: int = 1) -> str:
+    """상품 메타데이터 → 한 문자열. 비어 있거나 없는 필드는 건너뛴다.
+
+    title_repeat: 제목을 몇 번 넣을지. BM25 강화용 (제목 단어의 tf를 키워 제목 쪽으로 기울인다).
+    기본값 1 → Dense 입력과 기본 BM25는 그대로.
+    """
+    title, *rest = (clean_text(item.get(name) or "") for name in ITEM_FIELDS)
+    fields = [title] * title_repeat + rest
     return SEP.join(text for text in fields if text)
 
 

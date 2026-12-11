@@ -57,15 +57,19 @@ def main() -> None:
     item_id_list = [item["item_id"] for item in catalog]
     model_datas = [args.only] if args.only else list(QUERY_SPLIT)
 
+    # 모델 폴더가 하나라도 없으면 GPU를 쓰기 전에 바로 멈춘다 (make_runs와 같은 이유)
+    sources = {}
+    for model_data in model_datas:
+        if args.debug:
+            sources[model_data] = MODEL_NAME   # 학습 전 기본 모델 (흐름 확인용)
+        else:
+            hint = ("python -m scripts.dense_train " + " ".join(train_args(loss, item_len, model_data, augment=augment))
+                    + "  (dense_all.sh는 metrics JSON이 이미 있으면 다시 학습하지 않으므로 지운 모델은 직접 다시 학습)")
+            sources[model_data] = str(require(OUTPUT_DIR / "models" / f"{run}_{model_data}", hint))
+
     for model_data in model_datas:
         start = time.time()
-        if args.debug:
-            source = MODEL_NAME   # 학습 전 기본 모델 (흐름 확인용)
-        else:
-            hint = ("bash scripts/dense_all.sh (또는 python -m scripts.dense_train "
-                    + " ".join(train_args(loss, item_len, model_data, augment=augment)) + ")")
-            source = str(require(OUTPUT_DIR / "models" / f"{run}_{model_data}", hint))
-        tokenizer, model = load_model(source, device)
+        tokenizer, model = load_model(sources[model_data], device)
         split = QUERY_SPLIT[model_data]
         queries = queries_of[split]
         item_embs, query_embs = encode_pair(tokenizer, model, catalog, queries, item_len, device)

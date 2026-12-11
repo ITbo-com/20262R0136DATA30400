@@ -33,6 +33,9 @@ def test_files_to_make_adds_trainpart_queries_and_can_skip_existing(tmp_path, mo
     save_embeddings(embedding_path("toy", "trainpart", "items"), np.zeros((1, 2)), ["I0"])
     assert files_to_make("toy", "trainpart", skip_existing=True) == ["dev", "trainpart"]       # 있는 파일은 건너뜀
     assert files_to_make("toy", "trainpart", skip_existing=False) == ["items", "dev", "trainpart"]   # 기본: 모두 다시
+    for what in ("dev", "trainpart"):
+        save_embeddings(embedding_path("toy", "trainpart", what), np.zeros((1, 2)), ["q"])
+    assert files_to_make("toy", "trainpart", skip_existing=True) == []   # 모두 있으면 만들 것이 없다 → main()이 모델 없이 건너뜀
 
 
 def test_encode_what_encodes_items_or_one_split_of_queries():

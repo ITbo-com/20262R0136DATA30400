@@ -80,7 +80,9 @@ def main() -> None:
             sources[model_data] = MODEL_NAME   # 학습 전 기본 모델 (흐름 확인용)
         else:
             hint = ("python -m scripts.dense_train " + " ".join(train_args(loss, item_len, model_data, augment=augment))
-                    + "  (dense_all.sh는 metrics JSON이 이미 있으면 다시 학습하지 않으므로 지운 모델은 직접 다시 학습)")
+                    + "  (dense_all.sh는 metrics JSON이 이미 있으면 다시 학습하지 않으므로 지운 모델은 직접 다시 학습)\n"
+                    + f"다시 학습했다면 예전 벡터와 섞이지 않게 outputs/embeddings/{run}_{model_data}_*.npz를 먼저 지울 것 "
+                    + "(--skip-existing은 있는 파일을 그대로 둔다)")
             sources[model_data] = str(require(OUTPUT_DIR / "models" / f"{run}_{model_data}", hint))
 
     for model_data in model_datas:

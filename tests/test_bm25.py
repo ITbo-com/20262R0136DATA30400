@@ -158,3 +158,16 @@ def test_search_multiplies_query_words_by_query_idf():
     expected = (bm25.weights[0, col(bm25, "red")] * math.log(8 / 3)
                 + bm25.weights[0, col(bm25, "apple")] * math.log(8 / 7))
     assert s[0] == pytest.approx(expected, rel=1e-5)
+
+
+def test_fit_query_idf_again_replaces_old_values():
+    # dev → test 순서로 같은 BM25에 다시 부르는 흐름: 두 번째 호출이 앞의 값을 덮어쓴다
+    bm25 = fitted().fit_query_idf(REVIEWS).fit_query_idf(["red"])
+    # N = 1. red: df_r 1 → log(1 + 0.5/1.5)
+    assert bm25.query_idf[col(bm25, "red")] == pytest.approx(math.log(1 + 0.5 / 1.5), rel=1e-5)
+
+
+def test_refit_resets_query_idf():
+    bm25 = fitted().fit_query_idf(REVIEWS)
+    bm25.fit(DOCS)
+    assert bm25.query_idf is None

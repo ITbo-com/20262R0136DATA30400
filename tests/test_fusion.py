@@ -123,6 +123,7 @@ def test_convex_gives_zero_to_run_with_equal_scores():
     lambda: rrf([BM25_RUN, DENSE_RUN], [0.5, 0.5], k=-1, top=5, n_items=7),     # 음수 k
     lambda: convex([BM25_RUN, DENSE_RUN], [0.5, 0.5], top=8, n_items=7),        # top > 상품 수
     lambda: convex([BM25_RUN, random_run(1)], [0.5, 0.5], top=5, n_items=50),   # 질의 수 불일치
+    lambda: fuse_pair(BM25_RUN, DENSE_RUN, "rrf", alpha=0.5, k=None, top=5, n_items=7),   # RRF인데 k 없음
 ])
 def test_invalid_inputs_raise(call):
     with pytest.raises(ValueError):

@@ -56,8 +56,8 @@ def rrf(runs: list[Run], weights: list[float], k: float, top: int, n_items: int,
 
     k가 작을수록 맨 위 등수를 강하게 믿고, 클수록 양쪽에 모두 나온 상품이 유리하다 (합의 효과).
     """
-    if k < 0:
-        raise ValueError(f"k는 0 이상이어야 함: {k}")
+    if k is None or k < 0:
+        raise ValueError(f"k는 0 이상의 수여야 함: {k}")
 
     def share(rows: np.ndarray, scores: np.ndarray) -> np.ndarray:
         ranks = np.arange(1, rows.shape[1] + 1, dtype=np.float64)   # 1등, 2등, ...

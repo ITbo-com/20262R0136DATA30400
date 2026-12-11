@@ -68,6 +68,17 @@ def final_choice(table: list[dict], keep_idf: bool) -> tuple[dict, dict]:
     return pick(pool, "recall@100", "recall@10"), pick(pool, "recall@10", "recall@100")
 
 
+def endpoint_mismatches(table: list[dict], baselines: dict[str, tuple[float, float]], dense: str) -> list[dict]:
+    """검산: α = 0 줄은 그 BM25 단독, α = 1 줄은 Dense 단독과 (R@10, R@100)이 같아야 한다. 다르면 합치기 버그."""
+    wrong = []
+    for r in table:
+        if r["alpha"] in (0.0, 1.0):
+            name = dense if r["alpha"] == 1.0 else r["bm25"]
+            if (r["recall@10"], r["recall@100"]) != baselines[name]:
+                wrong.append(r)
+    return wrong
+
+
 def params_of(row: dict) -> dict:
     return {key: row[key] for key in PARAM_KEYS}
 
@@ -82,15 +93,22 @@ def main() -> None:
     catalog, _, dev, _ = load_splits(args.debug)
     gold = gold_rows(dev, [item["item_id"] for item in catalog])
     dev_ids = [q["query_id"] for q in dev]
-    hint = "python -m scripts.make_runs" + (" --debug" if args.debug else "")
+    hint = ("python -m scripts.make_runs" + (f" --dense {args.dense}" if args.dense != DENSE_RUN else "")
+            + (" --debug" if args.debug else ""))
     runs = {name: load_run(require(run_path(tag(name, args.debug), "dev"), hint), dev_ids)
             for name in (*BM25_NAMES, args.dense)}
 
     print(f"① 단독 기준선 (dev {len(dev):,}건)")
+    baselines = {}
     for name, (rows, _) in runs.items():
-        print(f"  {name:20s} R@10 {recall_at_k_rows(rows, gold, 10):.4f}, R@100 {recall_at_k_rows(rows, gold, 100):.4f}")
+        baselines[name] = (recall_at_k_rows(rows, gold, 10), recall_at_k_rows(rows, gold, 100))
+        print(f"  {name:20s} R@10 {baselines[name][0]:.4f}, R@100 {baselines[name][1]:.4f}")
 
-    table = [score_setting(s, runs, args.dense, gold, len(catalog)) for s in grid()]
+    table = []   # 순서는 grid()와 같게 (BM25 종류별로 묶어 진행 상황을 보여 준다)
+    for bm25 in BM25_NAMES:
+        table += [{"dense": args.dense, **score_setting(s, runs, args.dense, gold, len(catalog))}
+                  for s in grid() if s["bm25"] == bm25]
+        print(f"  {bm25}: 설정 {len(table)}개까지 완료 ({(time.time() - start) / 60:.1f}분)")
     path = OUTPUT_DIR / "metrics" / f"{tag('hybrid_tune', args.debug)}.csv"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as f:
@@ -98,6 +116,9 @@ def main() -> None:
         writer.writeheader()
         writer.writerows(table)
     print(f"표 저장: {path} ({len(table)}줄, {(time.time() - start) / 60:.1f}분)")
+
+    wrong = endpoint_mismatches(table, baselines, args.dense)
+    print("검산 (α = 0, 1 줄 = 단독 기준선): " + ("통과" if not wrong else f"불일치 {len(wrong)}줄 → 합치기 코드 확인! 예: {wrong[0]}"))
 
     print("② BM25 종류 × 방법별 최고")
     for bm25 in BM25_NAMES:
@@ -115,11 +136,18 @@ def main() -> None:
 
     candidate, submit = final_choice(table, keep)
     print("④ 최종 선택 → scripts/hybrid.py에 옮겨 적기")
-    print(f"  STRONG_BM25 = {'bm25plus' if keep else 'bm25_title3'!r}")
+    strong = "bm25plus" if keep else "bm25_title3"
+    print(f"  STRONG_BM25 = {strong!r}")
     print(f"  CANDIDATE_PARAMS = {params_of(candidate)}   "
           f"# dev R@100 {candidate['recall@100']:.4f}, R@10 {candidate['recall@10']:.4f}")
     print(f"  SUBMIT_PARAMS = {params_of(submit)}   "
           f"# dev R@10 {submit['recall@10']:.4f}, R@100 {submit['recall@100']:.4f}")
+    for label, r in (("CANDIDATE_PARAMS", candidate), ("SUBMIT_PARAMS", submit)):
+        if r["alpha"] in (0.0, 1.0):
+            alone = args.dense if r["alpha"] == 1.0 else r["bm25"]
+            print(f"  주의: {label}는 α = {r['alpha']} → {alone} 단독 (하이브리드 아님, 나머지 값은 의미 없음)")
+        elif r["bm25"] != strong:
+            print(f"  주의: {label}의 BM25({r['bm25']})가 STRONG_BM25({strong})와 다름")
 
 
 if __name__ == "__main__":

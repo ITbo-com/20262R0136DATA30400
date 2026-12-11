@@ -1,6 +1,7 @@
 import numpy as np
 
-from scripts.hybrid_tune import final_choice, grid, keep_review_idf, pick, review_idf_gain, score_setting
+from scripts.hybrid_tune import (endpoint_mismatches, final_choice, grid, keep_review_idf, pick, review_idf_gain,
+                                 score_setting)
 
 
 def row(bm25, method, r10, r100, k=60, alpha=0.5):
@@ -45,3 +46,10 @@ def test_score_setting_with_alpha_one_scores_dense_alone():
     for method, k in (("rrf", 60), ("cc", None)):
         r = score_setting({"bm25": "bm25", "method": method, "k": k, "alpha": 1.0}, runs, "dense", gold, n_items)
         assert r["recall@10"] == 1.0 and r["recall@100"] == 1.0
+
+
+def test_endpoint_mismatches_flags_single_retriever_rows_that_differ_from_baselines():
+    baselines = {"bm25": (0.40, 0.80), "dense": (0.60, 0.90)}
+    table = [row("bm25", "rrf", 0.40, 0.80, alpha=0.0), row("bm25", "cc", 0.60, 0.90, alpha=1.0),
+             row("bm25", "rrf", 0.55, 0.88, alpha=0.5), row("bm25", "cc", 0.41, 0.80, alpha=0.0)]
+    assert endpoint_mismatches(table, baselines, "dense") == [table[3]]

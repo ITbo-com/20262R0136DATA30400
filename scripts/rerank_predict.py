@@ -55,12 +55,15 @@ def main() -> None:
 
     tokenizer, model = load_reranker(str(src), device)
     special, pad = special_ids(tokenizer), tokenizer.pad_token_id
+    # 토큰화는 타이머 밖에서 (inputs_per_second가 채점 시간만 재도록)
+    test_reviews = tokenize_reviews(tokenizer, test)
+    items = item_tokens(tokenizer, catalog, cfg.max_len)
     # 채점을 실제로 시작하면 예전 기록은 무효 → 완료 표시를 먼저 지운다 (중간에 죽어도 '끝난 단계'로 착각하지 않게)
     predict_metrics_path(args.layout, args.model, args.debug).unlink(missing_ok=True)
     for fused in (False, True):   # 이번 α로 다시 만들지 않는 예전 파일(예: 예전 fused)이 제출 목록에 섞이지 않게
         (OUTPUT_DIR / "submissions" / f"{submission_name(args.layout, args.model, fused, args.debug)}.csv").unlink(missing_ok=True)
     start = time.time()
-    scores, review_scores = score_candidates(model, tokenize_reviews(tokenizer, test), item_tokens(tokenizer, catalog, cfg.max_len),
+    scores, review_scores = score_candidates(model, test_reviews, items,
                                              cand_rows, cfg.layout, special, cfg.max_len, cfg.review_share,
                                              args.score_batch, device, pad)
     seconds = time.time() - start

@@ -34,10 +34,16 @@ if [ ! -f outputs/metrics/rerank_choice.json ]; then
   exit 1
 fi
 
+m=outputs/metrics
+for l in joint single; do   # 선택(K·α·승자)은 두 trainpart 학습이 모두 끝난 뒤의 rerank_tune 결과여야 한다
+  if [ ! -f "$m/rerank_$l.json" ] || [ "$m/rerank_$l.json" -nt "$m/rerank_choice.json" ]; then
+    echo "$m/rerank_$l.json이 없거나 rerank_choice.json보다 새로움 → 먼저 scripts/rerank_dev.sh (rerank_tune 다시)"
+    exit 1
+  fi
+done
 winner=$(python -c "import json; print(json.load(open('outputs/metrics/rerank_choice.json', encoding='utf-8'))['winner'])")
 if [ "$winner" = "joint" ]; then loser=single; else loser=joint; fi
 echo "승자 $winner, 진 방식 $loser"
-m=outputs/metrics
 [ -f "$m/rerank_predict_${winner}_trainpart.json" ] || python -m scripts.rerank_predict --layout "$winner" --model trainpart
 [ -f "$m/rerank_${winner}_full.json" ] || python -m scripts.rerank_train --layout "$winner" --data full
 [ -f "$m/rerank_predict_${winner}_full.json" ] || python -m scripts.rerank_predict --layout "$winner" --model full

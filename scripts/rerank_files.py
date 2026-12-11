@@ -16,6 +16,7 @@ from src.utils import OUTPUT_DIR, require
 MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L6-v2"   # MS MARCO로만 학습 (모델 카드 2026-12-11 확인, Apache-2.0)
 KS = (100, 200, 300)   # 재순위화 깊이 후보 (rerank_tune이 dev에서 고른다)
 EPOCH_K = 100          # epoch 고르기: dev 후보 상위 100을 cross-encoder만으로(α = 1) 다시 줄 세운 R@10
+assert EPOCH_K in KS, "rerank_tune 검산 ②는 K = EPOCH_K 줄이 있어야 한다"
 # --debug: 흐름만 확인 (로컬 CPU에서 몇 분). 입력을 128토큰으로 줄이고 그룹도 작게
 DEBUG_CONFIG = {"epochs": 1, "queries_per_step": 2, "group_size": 4, "max_len": 128, "review_share": 64}
 

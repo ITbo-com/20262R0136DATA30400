@@ -54,6 +54,18 @@ def predict_metrics_path(layout: str, model_data: str, debug: bool) -> Path:
     return OUTPUT_DIR / "metrics" / f"{tag(f'rerank_predict_{layout}_{model_data}', debug)}.json"
 
 
+def stale_markers(layout: str, data: str, debug: bool) -> list[Path]:
+    """이 학습을 다시 하면 무효가 되는 완료 표시 (rerank_dev.sh·rerank_test.sh가 보고 건너뛰는 JSON).
+
+    trainpart → 자기 기록 + 그 모델의 test 예측 + full 학습(epoch 수를 trainpart 기록에서 읽음)·full 예측
+    full      → 자기 기록 + full 예측
+    """
+    markers = [train_metrics_path(layout, data, debug), predict_metrics_path(layout, data, debug)]
+    if data == "trainpart":
+        markers += [train_metrics_path(layout, "full", debug), predict_metrics_path(layout, "full", debug)]
+    return markers
+
+
 def tune_path(debug: bool) -> Path:
     return OUTPUT_DIR / "metrics" / f"{tag('rerank_tune', debug)}.csv"
 

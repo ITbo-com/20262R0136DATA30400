@@ -1,6 +1,6 @@
 import numpy as np
 
-from scripts.rerank_tune import check_problems, choose, pick_winner, run2_estimate, tune_table
+from scripts.rerank_tune import changed_layouts, check_problems, choose, pick_winner, run2_estimate, tune_table
 from src.evaluate import recall_at_k_rows
 from src.rerank import fuse_rerank
 
@@ -67,3 +67,12 @@ def test_run2_estimate_adds_test_scoring_and_full_training():
     assert est["hours"] == {"winner_test_trainpart": 5.0, "winner_full_train": 0.33, "winner_test_full": 5.0,
                             "loser_test_trainpart": 1.0}
     assert est["total_hours"] == 11.33
+
+
+def test_changed_layouts_only_lists_layouts_whose_k_or_alpha_moved():
+    new = {"joint": {"K": 100, "alpha": 0.5}, "single": {"K": 200, "alpha": 1.0}}
+    assert changed_layouts(None, new) == ["joint", "single"]
+    assert changed_layouts(new, new) == []
+    old = {"joint": {"K": 100, "alpha": 0.5}, "single": {"K": 300, "alpha": 1.0}}
+    assert changed_layouts(old, new) == ["single"]
+    assert changed_layouts({"joint": old["joint"]}, new) == ["single"]

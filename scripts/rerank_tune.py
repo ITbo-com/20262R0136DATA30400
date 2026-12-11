@@ -15,7 +15,8 @@ import json
 from scripts.dense_summary import clears_min_gain
 from scripts.dense_train import load_splits, save_json
 from scripts.recall_curve import TEST_QUERIES
-from scripts.rerank_files import EPOCH_K, KS, choice_path, load_candidates, score_path, train_metrics_path, tune_path
+from scripts.rerank_files import (EPOCH_K, KS, choice_path, load_candidates, predict_metrics_path, score_path,
+                                  train_metrics_path, tune_path)
 from src.evaluate import gold_rows, recall_at_k_rows
 from src.rerank import LAYOUTS, fuse_rerank, load_scores
 from src.utils import SEED, require, set_seed
@@ -88,13 +89,21 @@ def run2_estimate(chosen: dict[str, dict], metrics: dict[str, dict], winner: str
             "skip_loser_hours": round(skip, 2), "skip_loser_krw": round(skip * KRW_PER_HOUR)}
 
 
+def changed_layouts(old: dict | None, new: dict) -> list[str]:
+    """예전 선택(choice["layouts"]) → K나 α가 바뀐(또는 예전 선택이 없는) 방식. 그 방식의 test 예측은 다시 해야 한다."""
+    return [layout for layout, c in new.items()
+            if old is None or layout not in old or (old[layout]["K"], old[layout]["alpha"]) != (c["K"], c["alpha"])]
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description="재순위화 dev 조정")
     p.add_argument("--debug", action="store_true")
     args = p.parse_args()
     set_seed(SEED)
     # 예전 선택이 남아 있으면 검산이 실패해도 rerank_test.sh가 그 낡은 K·α로 GPU를 쓴다 → 먼저 지운다
-    choice_path(args.debug).unlink(missing_ok=True)
+    old_path = choice_path(args.debug)
+    old_layouts = json.loads(old_path.read_text(encoding="utf-8"))["layouts"] if old_path.exists() else None
+    old_path.unlink(missing_ok=True)
     tune_path(args.debug).unlink(missing_ok=True)
     catalog, _, dev, test = load_splits(args.debug)
     gold = gold_rows(dev, [item["item_id"] for item in catalog])
@@ -150,6 +159,13 @@ def main() -> None:
         alone = next(r for r in table if r["layout"] == layout and r["K"] == c["K"] and r["alpha"] == 1.0)
         layouts[layout] = {"K": c["K"], "alpha": c["alpha"], "recall@10": c["recall@10"],
                            "recall@10_alpha1": alone["recall@10"], "best_epoch": metrics[layout]["best_epoch"]}
+    # K·α가 바뀐 방식의 test 예측은 옛 선택으로 만든 것 → 완료 표시를 지워 rerank_test.sh가 다시 하게 한다 (안 바뀌었으면 그대로)
+    changed = changed_layouts(old_layouts, layouts)
+    for layout in changed:
+        for model_data in ("trainpart", "full"):
+            predict_metrics_path(layout, model_data, args.debug).unlink(missing_ok=True)
+    if changed:
+        print(f"K·α가 바뀌어 test 예측 기록을 지움: {', '.join(changed)}")
     save_json(choice_path(args.debug), {"hybrid_recall@10": hybrid_r10, "winner": winner, "layouts": layouts,
                                         "best_gap_single_minus_joint": best["single"] - best["joint"],
                                         "run2_estimate": estimate})

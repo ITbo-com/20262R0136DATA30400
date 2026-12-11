@@ -17,7 +17,7 @@ echo "[rerank_dev] 시작 $(date) commit $(git rev-parse --short HEAD)"
 # 1) 디스크: 모델 약 90MB × 3 + 순위표·후보·점수 파일 약 1GB → 2GB 이상 필요
 free_gb=$(df -Pk . | awk 'NR == 2 {print int($4 / 1024 / 1024)}')
 if [ -z "$free_gb" ] || [ "$free_gb" -lt 2 ]; then
-  echo "디스크 여유 ${free_gb:-?}GB < 2GB → 중단 (outputs/models의 필요 없는 모델을 지우고 다시 실행)"
+  echo "디스크 여유 ${free_gb:-?}GB < 2GB → 중단 (outputs/models에서 Dense 그리드 모델 중 dense_listwise_384_* 이외의 것을 지우고 다시 실행 — dense_listwise_384_trainpart는 준비 단계에 필요)"
   exit 1
 fi
 
@@ -26,6 +26,7 @@ if ! python -c "import sys, torch; sys.exit(0 if torch.cuda.is_available() else 
   echo "CUDA GPU를 찾을 수 없음 → 중단"
   exit 1
 fi
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true   # 로그에 실제 GPU 기록
 
 # 3) GPU 점검 (몇 분): 모든 단계를 --debug로. 실행 2의 full 학습·test 예측 코드도 여기서 미리 확인한다
 python -m scripts.dense_encode --debug
@@ -43,7 +44,7 @@ rm -rf outputs/models/*_debug*
 rm -f outputs/{embeddings,runs,candidates,rerank,submissions,metrics}/*_debug*
 echo "[rerank_dev] GPU 점검 통과 $(date)"
 
-# 4) 준비 (재순위화 스펙 3절). hybrid_trainpart.npz = scripts.hybrid가 마지막에 쓰는 파일 → 있으면 준비가 끝난 것
+# 4) 준비 (재순위화 스펙 3절). hybrid_trainpart.npz = scripts.hybrid가 마지막에 쓰는 후보 파일 → 있으면 준비가 끝난 것
 if [ ! -f outputs/candidates/hybrid_trainpart.npz ]; then
   python -m scripts.dense_encode --skip-existing   # GPU 약 3분: trainpart 질의 18,000개 (나머지 벡터는 하이브리드 단계 것 그대로)
   python -m scripts.make_runs --trainpart-only     # CPU 약 2분: trainpart 순위표 (Dense, 후보 설정의 BM25)

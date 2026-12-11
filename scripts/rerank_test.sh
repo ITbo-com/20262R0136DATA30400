@@ -20,14 +20,15 @@ trap 'echo "[rerank_test] 중단: exit $? (line $LINENO) $(date)"' ERR
 echo "[rerank_test] 시작 $(date) commit $(git rev-parse --short HEAD) skip_loser=$skip_loser"
 
 free_gb=$(df -Pk . | awk 'NR == 2 {print int($4 / 1024 / 1024)}')
-if [ -z "$free_gb" ] || [ "$free_gb" -lt 2 ]; then
-  echo "디스크 여유 ${free_gb:-?}GB < 2GB → 중단"
+if [ -z "$free_gb" ] || [ "$free_gb" -lt 1 ]; then
+  echo "디스크 여유 ${free_gb:-?}GB < 1GB → 중단"
   exit 1
 fi
 if ! python -c "import sys, torch; sys.exit(0 if torch.cuda.is_available() else 1)"; then
   echo "CUDA GPU를 찾을 수 없음 → 중단"
   exit 1
 fi
+nvidia-smi --query-gpu=name,memory.total --format=csv,noheader || true   # 로그에 실제 GPU 기록
 if [ ! -f outputs/metrics/rerank_choice.json ]; then
   echo "outputs/metrics/rerank_choice.json 없음 → 먼저 scripts/rerank_dev.sh"
   exit 1
@@ -44,5 +45,5 @@ if [ "$skip_loser" = 0 ]; then
   [ -f "$m/rerank_predict_${loser}_trainpart.json" ] || python -m scripts.rerank_predict --layout "$loser" --model trainpart
 fi
 echo "Kaggle 제출 파일 (outputs/submissions/):"
-ls -1 outputs/submissions/rerank_*.csv | grep -v _debug || true
+ls -1 outputs/submissions/rerank_*.csv | grep -v -e _debug -e '\.partial\.' || true
 echo "[rerank_test] 완료 $(date)"

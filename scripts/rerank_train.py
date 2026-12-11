@@ -22,7 +22,7 @@ import torch
 from scripts.dense_train import device_name, load_splits, save_json
 from scripts.hybrid import candidate_stats
 from scripts.rerank_files import (EPOCH_K, KS, MODEL_NAME, load_candidates, make_config, model_dir, score_path,
-                                  train_metrics_path)
+                                  stale_markers, train_metrics_path)
 from src.dense import special_ids, tokenize_reviews
 from src.evaluate import gold_rows, recall_at_k_rows
 from src.rerank import LAYOUTS, fuse_rerank, item_tokens, load_reranker, save_scores, score_candidates
@@ -102,8 +102,10 @@ def main() -> None:
             tokenizer.save_pretrained(out_dir)
 
     # 학습을 실제로 시작하면 예전 기록은 무효 (첫 epoch 끝에 모델을 덮어쓴다) → 완료 표시·점수 파일을 먼저 지운다.
-    # 중간에 죽어도 '끝난 단계'로 착각하지 않게 (rerank_dev.sh는 기록 JSON이 있으면 건너뛴다)
-    train_metrics_path(args.layout, args.data, args.debug).unlink(missing_ok=True)
+    # 중간에 죽어도 '끝난 단계'로 착각하지 않게 (rerank_dev.sh는 기록 JSON이 있으면 건너뛴다).
+    # 이 모델에 기대는 하위 완료 표시(test 예측, trainpart면 full 학습·예측까지)도 함께 무효로 지운다
+    for marker in stale_markers(args.layout, args.data, args.debug):
+        marker.unlink(missing_ok=True)
     if args.data == "trainpart":
         score_path(args.layout, "trainpart", "dev", args.debug).unlink(missing_ok=True)
     train_start = time.time()

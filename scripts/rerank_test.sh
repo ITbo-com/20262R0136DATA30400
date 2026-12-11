@@ -44,6 +44,13 @@ m=outputs/metrics
 if [ "$skip_loser" = 0 ]; then
   [ -f "$m/rerank_predict_${loser}_trainpart.json" ] || python -m scripts.rerank_predict --layout "$loser" --model trainpart
 fi
-echo "Kaggle 제출 파일 (outputs/submissions/):"
-ls -1 outputs/submissions/rerank_*.csv | grep -v -e _debug -e '\.partial\.' || true
+echo "Kaggle 제출 파일 (완료 표시가 있는 예측만):"
+python - <<'EOF'
+import json, pathlib
+for p in sorted(pathlib.Path("outputs/metrics").glob("rerank_predict_*.json")):
+    if p.stem.endswith("_debug"):
+        continue
+    for name, f in json.loads(p.read_text(encoding="utf-8"))["files"].items():
+        print(f"  {f['file']}  (α={f['alpha']}, {p.stem})")
+EOF
 echo "[rerank_test] 완료 $(date)"

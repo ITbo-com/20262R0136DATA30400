@@ -4,12 +4,17 @@
   joint  (합쳐 읽기)   [CLS] r1 | r2 | r3 | r4 | r5 [SEP] 상품 [SEP]   → 질의-상품 한 쌍에 입력 1개
   single (리뷰 하나씩) [CLS] r_i [SEP] 상품 [SEP] × 리뷰 5개            → 점수 = 5개 logit의 평균
 """
-from src.dense import pack_query
+import numpy as np
+import torch
+from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+from src.dense import autocast, pack_query, pad_batch
 from src.text import item_text
 
 LAYOUTS = ("joint", "single")
 MAX_LEN = 512          # BERT 위치 임베딩 한도 = 입력 전체 길이
 REVIEW_SHARE = 256     # 리뷰 쪽 기본 몫. 내용 자리 509 = 리뷰 256 + 상품 253
+CHUNK_INPUTS = 16384   # 채점할 때 한 번에 만드는 입력 수 (test 입력 수백만 개를 한꺼번에 만들면 메모리가 모자란다)
 
 Pair = tuple[list[int], list[int]]   # (input_ids, token_type_ids)
 
@@ -84,3 +89,97 @@ def item_tokens(tokenizer, catalog: list[dict], max_len: int = MAX_LEN) -> list[
     """
     texts = [item_text(item) for item in catalog]
     return tokenizer(texts, add_special_tokens=False, truncation=True, max_length=max_len - 3)["input_ids"]
+
+
+def load_reranker(name: str, device: str = "cpu"):
+    """(토크나이저, 점수 1개를 내는 BERT 분류 모델). name = Hugging Face 모델 이름 또는 저장한 폴더."""
+    tokenizer = AutoTokenizer.from_pretrained(name)
+    model = AutoModelForSequenceClassification.from_pretrained(name).to(device)
+    if model.config.num_labels != 1:
+        raise ValueError(f"{name}: 점수 1개를 내는 모델이 아님 (num_labels={model.config.num_labels})")
+    if tokenizer.convert_tokens_to_ids("|") == tokenizer.unk_token_id:
+        raise ValueError(f"{name}: 리뷰 구분자 '|'가 단어장에 없음")
+    return tokenizer, model
+
+
+def pad_pairs(pairs: list[Pair], pad_id: int = 0) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """입력들 → (input_ids, token_type_ids, attention_mask) [B × 가장 긴 길이]."""
+    ids, mask = pad_batch([p[0] for p in pairs], pad_id)
+    types, _ = pad_batch([p[1] for p in pairs], 0)
+    return ids, types, mask
+
+
+def pair_logits(model, ids: torch.Tensor, types: torch.Tensor, mask: torch.Tensor, device="cpu") -> torch.Tensor:
+    """입력 [B × L] → 점수(logit) [B] float32. 학습과 채점이 같이 쓴다.
+
+    BERT 본체는 CUDA에서 bf16(빠름), 마지막 점수층(classifier)만 float32로 계산한다.
+    bf16 점수는 유효숫자가 약 3자리라(5~8 근처 간격 0.03) 후보 수백 개 안에 가짜 동점이 많이 생기기 때문.
+    (BertForSequenceClassification.forward와 같은 계산: bert → pooler 출력 → dropout → classifier)
+    """
+    with autocast(device):
+        pooled = model.bert(input_ids=ids, token_type_ids=types, attention_mask=mask).pooler_output
+    return model.classifier(model.dropout(pooled.float())).squeeze(-1)
+
+
+@torch.no_grad()
+def score(model, pairs: list[Pair], batch_size: int = 256, device="cpu", pad_id: int = 0) -> np.ndarray:
+    """입력들 → 점수 [N] (float32 numpy), 입력 순서 그대로.
+
+    길이가 비슷한 것끼리 묶으면 패딩이 줄어 빨라진다 → 길이순으로 정렬해 계산한 뒤 원래 자리에 써 넣는다 (Dense encode와 같음).
+    """
+    model.eval()
+    order = np.argsort([len(p[0]) for p in pairs], kind="stable")
+    out = np.empty(len(pairs), dtype=np.float32)
+    for start in range(0, len(order), batch_size):
+        rows = order[start:start + batch_size]
+        ids, types, mask = pad_pairs([pairs[i] for i in rows], pad_id)
+        out[rows] = pair_logits(model, ids.to(device), types.to(device), mask.to(device), device).cpu().numpy()
+    return out
+
+
+def score_candidates(model, review_ids: list[list[list[int]]], items: list[list[int]], cand_rows: np.ndarray,
+                     layout: str, special: tuple[int, int, int], max_len: int = MAX_LEN,
+                     review_share: int = REVIEW_SHARE, batch_size: int = 256, device="cpu",
+                     pad_id: int = 0) -> tuple[np.ndarray, np.ndarray | None]:
+    """질의마다 후보 [Q × K] 채점 → (scores [Q × K], review_scores [Q × K × 리뷰 수] 또는 None).
+
+    review_ids[q]: 질의 q의 리뷰별 토큰, items[행 번호]: 상품 토큰, cand_rows: 후보의 catalog 행 번호.
+    single이면 scores = 리뷰별 점수의 평균이고, 리뷰별 점수(review_scores)도 돌려준다 (LTR feature용).
+    입력이 수백만 개라 질의 묶음마다 만들어 채점한다 (CHUNK_INPUTS개 정도씩).
+    """
+    n_queries, k = cand_rows.shape
+    per = 1
+    if layout == "single":
+        counts = {len(r) for r in review_ids}
+        if len(counts) != 1:
+            raise ValueError(f"질의마다 리뷰 수가 같아야 함 (리뷰별 점수 표 모양): {sorted(counts)}")
+        per = counts.pop()
+    raw = np.empty((n_queries, k, per), dtype=np.float32)
+    step = max(1, CHUNK_INPUTS // (k * per))
+    for start in range(0, n_queries, step):
+        end = min(start + step, n_queries)
+        pairs = [x for q in range(start, end) for row in cand_rows[q]
+                 for x in pair_inputs(layout, review_ids[q], items[row], special, max_len, review_share)]
+        raw[start:end] = score(model, pairs, batch_size, device, pad_id).reshape(end - start, k, per)
+    return raw.mean(axis=2), (raw if layout == "single" else None)
+
+
+def minmax_rows(scores: np.ndarray) -> np.ndarray:
+    """질의(행)마다 (점수 − 최소) / (최대 − 최소) → 1등 1, 꼴찌 0. 최대 = 최소이면 그 행은 모두 0 (src.fusion.convex와 같은 식)."""
+    s = scores.astype(np.float64)
+    low = s.min(axis=1, keepdims=True)
+    span = s.max(axis=1, keepdims=True) - low
+    return np.divide(s - low, span, out=np.zeros_like(s), where=span > 0)
+
+
+def fuse_rerank(rows: np.ndarray, hybrid_scores: np.ndarray, ce_scores: np.ndarray, alpha: float) -> np.ndarray:
+    """후보 [Q × K]를 점수 = (1 − α) × 하이브리드 + α × cross-encoder (각각 질의마다 min-max) 내림차순으로 다시 줄 세운 행 번호.
+
+    α = 1 → cross-encoder만, α = 0 → 하이브리드 순서 그대로. 동점이면 하이브리드 순위가 높은 쪽이 앞
+    (후보는 이미 하이브리드 순서이므로 stable 정렬이 그 순서를 지킨다).
+    """
+    if not 0 <= alpha <= 1:
+        raise ValueError(f"alpha는 0~1: {alpha}")
+    fused = (1 - alpha) * minmax_rows(hybrid_scores) + alpha * minmax_rows(ce_scores)
+    order = np.argsort(-fused, axis=1, kind="stable")
+    return np.take_along_axis(rows, order, axis=1)

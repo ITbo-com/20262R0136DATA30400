@@ -1,9 +1,26 @@
+import numpy as np
 import pytest
+import torch
+from transformers import BertConfig, BertForSequenceClassification
 
-from src.rerank import item_tokens, joint_input, pair_inputs, single_inputs, split_budget
+from src.rerank import (fuse_rerank, item_tokens, joint_input, minmax_rows, pad_pairs, pair_inputs, pair_logits,
+                        score, score_candidates, single_inputs, split_budget)
 from tests.test_dense import StubTokenizer
 
 SPECIAL = (1, 2, 3)   # [CLS], [SEP], 리뷰 구분자 "|"
+
+
+def tiny_cross_encoder() -> BertForSequenceClassification:
+    """다운로드 없이 만드는 아주 작은 점수 모델 (BERT 층 2개, 32차원, 점수 1개, 무작위 초기화).
+
+    초기값 범위 0.2(기본 0.02), dropout 0: 기본값이면 점수가 처음 수십 step 동안 거의 0에 머물러
+    장난감 학습 테스트(20 step)에서 손실이 내려가는 것을 볼 수 없다 (진짜 모델은 사전학습이 되어 있어 상관없음).
+    """
+    torch.manual_seed(42)
+    config = BertConfig(vocab_size=40, hidden_size=32, num_hidden_layers=2, num_attention_heads=2,
+                        intermediate_size=64, max_position_embeddings=64, num_labels=1, initializer_range=0.2,
+                        hidden_dropout_prob=0.0, attention_probs_dropout_prob=0.0)
+    return BertForSequenceClassification(config)
 
 
 class TruncStub(StubTokenizer):
@@ -84,3 +101,83 @@ def test_bad_budget_settings_are_rejected():
         joint_input([], [9], SPECIAL, max_len=16, review_share=6)         # 리뷰 없음
     with pytest.raises(ValueError):
         joint_input([[5]] * 5, [9] * 20, SPECIAL, max_len=16, review_share=2)   # 몫 2 < 구분자 4개
+
+
+# ---------- 점수 계산 ----------
+
+PAIRS = [([1, 5, 6, 2, 9, 2], [0, 0, 0, 0, 1, 1]), ([1, 8, 2, 9, 2], [0, 0, 0, 1, 1]),
+         ([1, 5, 2, 9, 9, 9, 9, 2], [0, 0, 0, 1, 1, 1, 1, 1]), ([1, 7, 2, 2], [0, 0, 0, 1])]
+
+
+def test_pad_pairs_pads_ids_types_and_mask():
+    ids, types, mask = pad_pairs([([1, 2, 3], [0, 0, 1]), ([4], [0])])
+    assert ids.tolist() == [[1, 2, 3], [4, 0, 0]]
+    assert types.tolist() == [[0, 0, 1], [0, 0, 0]]
+    assert mask.tolist() == [[1, 1, 1], [1, 0, 0]]
+
+
+def test_pair_logits_matches_the_model_forward():
+    model = tiny_cross_encoder().eval()
+    ids, types, mask = pad_pairs(PAIRS)
+    with torch.no_grad():
+        want = model(input_ids=ids, token_type_ids=types, attention_mask=mask).logits[:, 0]
+        got = pair_logits(model, ids, types, mask)
+    assert got.dtype == torch.float32 and torch.allclose(got, want, atol=1e-6)
+
+
+def test_score_keeps_input_order_and_ignores_batch_size():
+    model = tiny_cross_encoder().eval()
+    with torch.no_grad():
+        one_by_one = np.array([pair_logits(model, *pad_pairs([p])).item() for p in PAIRS])
+    for batch_size in (1, 2, 3):
+        assert np.allclose(score(model, PAIRS, batch_size=batch_size), one_by_one, atol=1e-5)
+
+
+REVIEWS = [[[5, 6], [7]], [[8], [9, 10]]]        # 질의 2개, 리뷰 2개씩
+ITEMS = [[11, 12], [13], [14, 15, 16]]           # catalog 행 0, 1, 2의 상품 토큰
+CANDS = np.array([[2, 0], [1, 2]])               # 질의마다 후보 2개 (catalog 행 번호)
+
+
+def test_score_candidates_single_is_the_mean_of_review_scores():
+    model = tiny_cross_encoder()
+    scores, per_review = score_candidates(model, REVIEWS, ITEMS, CANDS, "single", SPECIAL, max_len=32, review_share=8)
+    assert scores.shape == (2, 2) and per_review.shape == (2, 2, 2)
+    assert np.allclose(scores, per_review.mean(axis=2))
+    want = score(model, single_inputs(REVIEWS[1], ITEMS[2], SPECIAL, 32, 8))   # 질의 1의 2번째 후보 = 상품 2
+    assert np.allclose(per_review[1, 1], want, atol=1e-5)
+
+
+def test_score_candidates_joint_scores_one_input_per_pair_in_any_chunk_size(monkeypatch):
+    model = tiny_cross_encoder()
+    scores, per_review = score_candidates(model, REVIEWS, ITEMS, CANDS, "joint", SPECIAL, max_len=32, review_share=8)
+    assert per_review is None and scores.shape == (2, 2)
+    assert np.isclose(scores[0, 0], score(model, [joint_input(REVIEWS[0], ITEMS[2], SPECIAL, 32, 8)])[0], atol=1e-5)
+    monkeypatch.setattr("src.rerank.CHUNK_INPUTS", 1)                          # 질의 하나씩 묶어도 결과는 같다
+    again, _ = score_candidates(model, REVIEWS, ITEMS, CANDS, "joint", SPECIAL, max_len=32, review_share=8)
+    assert np.allclose(again, scores, atol=1e-5)
+
+
+# ---------- 다시 줄 세우기 ----------
+
+ROWS = np.array([[10, 11, 12, 13]])            # 후보 (하이브리드 순서)
+HYB = np.array([[0.9, 0.8, 0.5, 0.1]])         # min-max → [1, 0.875, 0.5, 0]
+CE = np.array([[1.0, 3.0, 3.0, -2.0]])         # min-max → [0.6, 1, 1, 0]
+
+
+def test_minmax_rows_maps_each_row_to_zero_one():
+    assert minmax_rows(np.array([[2.0, 2.0], [1.0, 3.0]])).tolist() == [[0.0, 0.0], [0.0, 1.0]]
+
+
+def test_fuse_rerank_alpha_zero_keeps_the_hybrid_order():
+    assert fuse_rerank(ROWS, HYB, CE, 0.0).tolist() == [[10, 11, 12, 13]]
+
+
+def test_fuse_rerank_alpha_one_sorts_by_cross_encoder_and_breaks_ties_by_hybrid_rank():
+    assert fuse_rerank(ROWS, HYB, CE, 1.0).tolist() == [[11, 12, 10, 13]]   # 11·12 동점 → 하이브리드 순위가 높은 11이 앞
+
+
+def test_fuse_rerank_mixes_minmax_scores():
+    # α = 0.5: 10 → 0.8, 11 → 0.9375, 12 → 0.75, 13 → 0
+    assert fuse_rerank(ROWS, HYB, CE, 0.5).tolist() == [[11, 10, 12, 13]]
+    with pytest.raises(ValueError):
+        fuse_rerank(ROWS, HYB, CE, 1.5)

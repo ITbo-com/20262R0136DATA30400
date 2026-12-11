@@ -114,8 +114,8 @@ def main() -> None:
     # 학습 중 GPU 최대 메모리 (L4 24GB에 들어가는지). 실제로 들어가야 하는 값은 '예약' 쪽. epoch 끝 dev 채점 구간도 포함
     train_gpu_gb = round(torch.cuda.max_memory_allocated() / 1e9, 1) if device == "cuda" else None
     train_gpu_reserved_gb = round(torch.cuda.max_memory_reserved() / 1e9, 1) if device == "cuda" else None
-    out = {"run": name, "layout": args.layout, "data": args.data, "n_train": len(train_q), "n_dev": len(dev) if args.data == "trainpart" else 0,   # full은 dev도 학습에 씀
-           
+    n_dev = len(dev) if args.data == "trainpart" else 0   # full은 dev도 학습에 씀
+    out = {"run": name, "layout": args.layout, "data": args.data, "n_train": len(train_q), "n_dev": n_dev,
            "config": asdict(cfg), "epoch_losses": result["epoch_losses"],
            "train_minutes": round((time.time() - train_start - scoring["seconds"]) / 60, 1),   # 순수 학습 (dev 채점 제외)
            "train_max_gpu_gb": train_gpu_gb, "train_max_gpu_reserved_gb": train_gpu_reserved_gb,

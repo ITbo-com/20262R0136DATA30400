@@ -1,3 +1,5 @@
+import pytest
+
 from scripts.bm25plus_tune import pick_k1_b
 
 
@@ -14,3 +16,13 @@ def test_pick_switches_when_gain_is_exactly_min_gain():
 def test_pick_keeps_current_for_small_gain():
     results = [result(3.0, 1.0, 803), result(2.0, 0.75, 812)]
     assert pick_k1_b(results) == (3.0, 1.0)
+
+
+def test_pick_keeps_current_when_best_only_ties():
+    results = [result(2.0, 0.75, 803), result(3.0, 1.0, 803)]
+    assert pick_k1_b(results) == (3.0, 1.0)
+
+
+def test_pick_rejects_results_without_current():
+    with pytest.raises(ValueError):
+        pick_k1_b([result(2.0, 0.75, 803)])

@@ -65,3 +65,22 @@ def test_pair_inputs_dispatches_by_layout():
 def test_item_tokens_have_no_special_tokens_and_keep_the_front():
     item = {"item_id": "I1", "title": "aa", "store": "b", "features": "ccc dddd"}   # "aa | b | ccc dddd"
     assert item_tokens(TruncStub(), [item], max_len=8) == [[102, 101, 101, 101, 103]]   # 8 − 3 = 5개
+
+
+def test_inputs_never_exceed_max_len():
+    # 리뷰 수·리뷰 길이·상품 길이(빈 것 포함)를 바꿔 가며: 입력 길이 ≤ max_len, ids와 types 길이가 같다
+    for layout in ("joint", "single"):
+        for n in (1, 5, 7):
+            for r in (0, 1, 5, 40):
+                for i in (0, 1, 13, 40):
+                    for ids, types in pair_inputs(layout, [[5] * r] * n, [9] * i, SPECIAL, 16, 6):
+                        assert len(ids) == len(types) <= 16
+
+
+def test_bad_budget_settings_are_rejected():
+    with pytest.raises(ValueError):
+        split_budget(10, 10, max_len=16, review_share=14)                 # 몫 14 > 내용 자리 13
+    with pytest.raises(ValueError):
+        joint_input([], [9], SPECIAL, max_len=16, review_share=6)         # 리뷰 없음
+    with pytest.raises(ValueError):
+        joint_input([[5]] * 5, [9] * 20, SPECIAL, max_len=16, review_share=2)   # 몫 2 < 구분자 4개

@@ -22,13 +22,15 @@ def split_budget(review_len: int, item_len: int, max_len: int = MAX_LEN,
     한쪽이 몫을 다 안 쓰면 남는 자리를 상대가 쓴다 (상품이 짧으면 리뷰가, 리뷰가 짧으면 상품이 더 가져감).
     """
     room = max_len - 3
+    if not 0 <= review_share <= room:
+        raise ValueError(f"review_share는 0~{room} 사이여야 함 (max_len {max_len}): {review_share}")
     review_cap = max(review_share, room - item_len)
     review_used = min(review_len, review_cap)
     item_used = min(item_len, room - review_used)
     return review_used, item_used
 
 
-def pair_input(first: list[int], item: list[int], sep_id: int) -> Pair:
+def _assemble(first: list[int], item: list[int], sep_id: int) -> Pair:
     """앞부분([CLS] … [SEP]) + 상품 토큰 + [SEP] → (input_ids, token_type_ids).
 
     token type: 앞부분 0, 상품과 마지막 [SEP]은 1 (MS MARCO 학습 때의 "질문, 문서" 순서 그대로).
@@ -44,10 +46,14 @@ def joint_input(review_ids: list[list[int]], item: list[int], special: tuple[int
     → 짧은 리뷰는 전부 남고 리뷰가 통째로 사라지지 않는다 (Dense 질의와 같은 규칙).
     """
     cls_id, sep_id, bar_id = special
+    if not review_ids:
+        raise ValueError("리뷰가 하나도 없음")
     review_len = sum(len(r) for r in review_ids) + len(review_ids) - 1
     review_used, item_used = split_budget(review_len, len(item), max_len, review_share)
+    if review_used < len(review_ids) - 1:
+        raise ValueError(f"리뷰 쪽 몫 {review_used} < 구분자 {len(review_ids) - 1}개: review_share를 늘릴 것")
     first = pack_query(review_ids, review_used + 2, cls_id, sep_id, bar_id)   # 길이 = review_used + 2
-    return pair_input(first, item[:item_used], sep_id)
+    return _assemble(first, item[:item_used], sep_id)
 
 
 def single_inputs(review_ids: list[list[int]], item: list[int], special: tuple[int, int, int],
@@ -57,7 +63,7 @@ def single_inputs(review_ids: list[list[int]], item: list[int], special: tuple[i
     out = []
     for review in review_ids:
         review_used, item_used = split_budget(len(review), len(item), max_len, review_share)
-        out.append(pair_input([cls_id, *review[:review_used], sep_id], item[:item_used], sep_id))
+        out.append(_assemble([cls_id, *review[:review_used], sep_id], item[:item_used], sep_id))
     return out
 
 

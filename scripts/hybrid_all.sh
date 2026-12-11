@@ -27,6 +27,6 @@ if ! python -c "import sys, torch; sys.exit(0 if torch.cuda.is_available() else 
 fi
 
 python -m scripts.dense_encode    # GPU 약 8~13분: trainpart 모델(상품 + dev + trainpart 질의), full 모델(상품 + test)
-python -m scripts.make_runs       # CPU 약 10분: Dense + BM25 3종의 dev/test 순위표
+python -m scripts.make_runs       # CPU 약 12분: Dense + BM25 3종의 dev/test 순위표 + trainpart 순위표(Dense, 후보 BM25)
 python -m scripts.hybrid_tune     # CPU 약 6~10분: 297개 설정 → ③ 리뷰 IDF 판단, ④ 최종 선택
 echo "[hybrid_all] 완료 $(date)"

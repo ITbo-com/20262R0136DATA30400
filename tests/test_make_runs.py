@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 
 from scripts.hybrid_files import candidate_path, embedding_path, run_path, tag
-from scripts.make_runs import BM25_VARIANTS, fit_bm25, idf_reviews, write_bm25_runs, write_dense_runs
+from scripts.make_runs import (BM25_VARIANTS, TRAINPART_BM25, bm25_splits, fit_bm25, idf_reviews, write_bm25_runs,
+                               write_dense_runs)
 from src.retrieval import load_run, save_embeddings
 from src.text import query_text
 
@@ -21,6 +22,7 @@ def test_idf_reviews_never_include_the_searched_queries():
     trainpart, dev = [{"query_id": "A"}], [{"query_id": "D"}]
     assert idf_reviews("dev", trainpart, dev) == trainpart           # dev 채점: dev 질의의 리뷰는 세지 않음
     assert idf_reviews("test", trainpart, dev) == trainpart + dev    # test: train 20,000건 전부
+    assert idf_reviews("trainpart", trainpart, dev) == trainpart     # trainpart: dev와 같은 재료
 
 
 def test_fit_bm25_uses_title_repeat():
@@ -38,13 +40,16 @@ def review_query(qid: str, text: str) -> dict:
 
 
 def test_write_bm25_runs_counts_review_idf_without_the_searched_queries(tmp_path, monkeypatch):
-    # bm25plus: dev 순위표는 trainpart 리뷰로만, test 순위표는 train 전부(trainpart + dev)로 센 리뷰 IDF를 써야 한다
+    # bm25plus: dev·trainpart 순위표는 trainpart 리뷰로만, test 순위표는 train 전부(trainpart + dev)로 센 리뷰 IDF를 써야 한다
     monkeypatch.setattr("scripts.hybrid_files.OUTPUT_DIR", tmp_path)
     catalog = [{"item_id": "A", "title": "red mug"}, {"item_id": "B", "title": "blue mug"},
                {"item_id": "C", "title": "red blue cup"}]
     trainpart, dev, test = [review_query("T1", "red mug")], [review_query("D1", "blue cup")], [review_query("E1", "red blue")]
-    write_bm25_runs("bm25plus", catalog, trainpart, dev, test, depth=3, debug=True)
-    for split, queries, idf_from in (("dev", dev, trainpart), ("test", test, trainpart + dev)):
+    rows_of = write_bm25_runs("bm25plus", catalog, trainpart, dev, test, depth=3, debug=True,
+                              splits=("dev", "test", "trainpart"))
+    assert list(rows_of) == ["dev", "test", "trainpart"]
+    for split, queries, idf_from in (("dev", dev, trainpart), ("test", test, trainpart + dev),
+                                     ("trainpart", trainpart, trainpart)):
         expected = fit_bm25(BM25_VARIANTS["bm25plus"], catalog).fit_query_idf([query_text(q) for q in idf_from])
         want_rows, want_scores = expected.search([query_text(q) for q in queries], k=3)
         rows, scores = load_run(run_path("bm25plus_debug", split), [q["query_id"] for q in queries])   # debug → _debug 이름
@@ -61,9 +66,9 @@ def test_write_dense_runs_pairs_each_split_with_its_own_model(tmp_path, monkeypa
     save_embeddings(embedding_path("toy", "trainpart", "dev"), np.array([[1.0, 0, 0]]), ["D1"])
     save_embeddings(embedding_path("toy", "full", "test"), np.array([[1.0, 0, 0]]), ["T1"])
     queries = {"dev": [{"query_id": "D1"}], "test": [{"query_id": "T1"}]}
-    dev_rows = write_dense_runs("toy", items, queries, depth=3, hint="")
+    rows = write_dense_runs("toy", items, queries, depth=3, hint="")
     test_rows, _ = load_run(run_path("toy", "test"), ["T1"])
-    assert dev_rows[0, 0] == 0     # dev: trainpart 벡터끼리 → I0
+    assert rows["dev"][0, 0] == 0  # dev: trainpart 벡터끼리 → I0
     assert test_rows[0, 0] == 2    # test: full 벡터끼리 → I2
 
 
@@ -71,3 +76,21 @@ def test_write_dense_runs_stops_when_vectors_are_missing(tmp_path, monkeypatch):
     monkeypatch.setattr("scripts.hybrid_files.OUTPUT_DIR", tmp_path)
     with pytest.raises(SystemExit, match="dense_encode"):
         write_dense_runs("toy", ["I0"], {"dev": [], "test": []}, depth=1, hint="python -m scripts.dense_encode")
+
+
+def test_write_dense_runs_searches_trainpart_queries_with_the_trainpart_model(tmp_path, monkeypatch):
+    monkeypatch.setattr("scripts.hybrid_files.OUTPUT_DIR", tmp_path)
+    items = ["I0", "I1", "I2"]
+    save_embeddings(embedding_path("toy", "trainpart", "items"), np.eye(3), items)
+    save_embeddings(embedding_path("toy", "trainpart", "trainpart"), np.array([[0, 1.0, 0]]), ["Q1"])
+    rows = write_dense_runs("toy", items, {"trainpart": [{"query_id": "Q1"}]}, depth=3, hint="")
+    assert list(rows) == ["trainpart"] and rows["trainpart"][0, 0] == 1
+    assert load_run(run_path("toy", "trainpart"), ["Q1"])[0][0, 0] == 1
+
+
+def test_bm25_splits_add_trainpart_only_for_the_candidate_bm25():
+    splits = bm25_splits(trainpart_only=False)
+    assert list(splits) == list(BM25_VARIANTS)
+    assert all(splits[name] == ("dev", "test") for name in BM25_VARIANTS if name != TRAINPART_BM25)
+    assert splits[TRAINPART_BM25] == ("dev", "test", "trainpart")
+    assert bm25_splits(trainpart_only=True) == {TRAINPART_BM25: ("trainpart",)}

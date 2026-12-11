@@ -1,0 +1,113 @@
+"""하이브리드 최종 합치기 (CPU, 스펙 7-2): 재순위화용 후보 100개 파일 + Kaggle 제출 파일.
+
+실행: python -m scripts.hybrid [--debug]   (약 5분)
+아래 상수는 scripts.hybrid_tune의 ③ 리뷰 IDF 판단, ④ 최종 선택을 사람이 옮겨 적는다 (처음 값 = 교과서 RRF).
+결과:
+  outputs/candidates/hybrid_<dev|test>.npz   CANDIDATE_PARAMS로 질의마다 상위 100개 (rows, scores, query_ids)
+  outputs/submissions/<이름>.csv              kaggle_settings()의 파일들 (모두 형식 검사)
+  outputs/metrics/hybrid.json                파일마다 설정, dev R@10·R@100, test 예측의 train 상품 비율
+"""
+import argparse
+from pathlib import Path
+
+import numpy as np
+
+from scripts.dense_train import load_splits, save_json
+from scripts.hybrid_files import DENSE_RUN, candidate_path, run_path, tag
+from scripts.hybrid_tune import fuse_with
+from src.evaluate import gold_rows, recall_at_k_rows
+from src.retrieval import load_run, save_run
+from src.submission import validate_submission, write_submission
+from src.utils import OUTPUT_DIR, SEED, TOP_K, require, set_seed
+
+# ↓ hybrid_tune 결과를 옮겨 적는다
+STRONG_BM25 = "bm25plus"                                                        # ③ 제외면 "bm25_title3"
+CANDIDATE_PARAMS = {"bm25": "bm25plus", "method": "rrf", "k": 60, "alpha": 0.5}   # ④ R@100 최고 → 후보 파일
+SUBMIT_PARAMS = {"bm25": "bm25plus", "method": "rrf", "k": 60, "alpha": 0.5}      # ④ R@10 최고 → "+하이브리드" 행
+# ↓ 고정
+EQUAL_PARAMS = {"bm25": "bm25", "method": "rrf", "k": 60, "alpha": 0.5}   # 교과서 RRF (ablation 비교용)
+CANDIDATE_DEPTH = 100
+ALPHA_STEPS = (-0.1, 0.1, 0.2)   # test에서는 full Dense가 train 상품을 봐서 더 강할 수 있다 → 큰 쪽을 더 본다
+
+
+def alpha_variants(alpha: float) -> list[float]:
+    """SUBMIT α 주변의 교차 확인용 α들 (0~1 밖은 뺀다)."""
+    return [a for a in (round(alpha + step, 1) for step in ALPHA_STEPS) if 0 <= a <= 1]
+
+
+def kaggle_settings(strong: str, candidate: dict, submit: dict) -> dict[str, dict | None]:
+    """제출 파일 이름 → 합치기 설정 (None = 강화 BM25 단독)."""
+    settings = {strong: None, "hybrid_equal": EQUAL_PARAMS, "hybrid": submit}
+    if candidate != submit:
+        settings["hybrid_cand"] = candidate
+    for a in alpha_variants(submit["alpha"]):
+        settings[f"hybrid_alpha{a}"] = {**submit, "alpha": a}
+    return settings
+
+
+def train_item_share(rows: np.ndarray, is_train: np.ndarray) -> dict[str, float]:
+    """test 예측의 train 상품 비율 (test 정답은 약 49%가 train 상품): 상위 10개 중, 1등 중."""
+    return {"train_share_top10": float(is_train[rows[:, :TOP_K]].mean()),
+            "train_share_top1": float(is_train[rows[:, 0]].mean())}
+
+
+def write_kaggle(name: str, rows: np.ndarray, test: list[dict], item_id_list: list[str]) -> Path:
+    """상위 10개 행 번호 → item_id → outputs/submissions/<name>.csv → 형식 검사."""
+    test_ids = [q["query_id"] for q in test]
+    preds = {qid: [item_id_list[i] for i in row[:TOP_K]] for qid, row in zip(test_ids, rows)}
+    path = OUTPUT_DIR / "submissions" / f"{name}.csv"
+    write_submission(preds, test_ids, path)
+    validate_submission(path, test_ids, set(item_id_list))
+    return path
+
+
+def top_rows(params: dict | None, split_runs: dict, top: int, n_items: int) -> np.ndarray:
+    """설정 → 질의마다 상위 top개 행 번호. None = 강화 BM25 단독 (순위표 앞부분 그대로)."""
+    if params is None:
+        return split_runs[STRONG_BM25][0][:, :top]
+    return fuse_with(params, split_runs, DENSE_RUN, top, n_items)[0]
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="하이브리드 최종 합치기")
+    p.add_argument("--debug", action="store_true")
+    args = p.parse_args()
+    set_seed(SEED)
+    catalog, trainpart, dev, test = load_splits(args.debug)
+    item_id_list = [item["item_id"] for item in catalog]
+    n_items = len(catalog)
+    queries = {"dev": dev, "test": test}
+    settings = kaggle_settings(STRONG_BM25, CANDIDATE_PARAMS, SUBMIT_PARAMS)
+    names = {DENSE_RUN, STRONG_BM25, *(s["bm25"] for s in settings.values() if s is not None)}
+    hint = "python -m scripts.make_runs" + (" --debug" if args.debug else "")
+    runs = {split: {name: load_run(require(run_path(tag(name, args.debug), split), hint),
+                                   [q["query_id"] for q in qs]) for name in names}
+            for split, qs in queries.items()}
+    gold = gold_rows(dev, item_id_list)
+    is_train = np.zeros(n_items, dtype=bool)
+    is_train[gold_rows(trainpart + dev, item_id_list)] = True   # train 20,000건의 정답 상품
+
+    # 1) 후보 파일: 다음 단계(cross-encoder 재순위화, LTR)의 입력
+    for split, qs in queries.items():
+        rows, scores = fuse_with(CANDIDATE_PARAMS, runs[split], DENSE_RUN, CANDIDATE_DEPTH, n_items)
+        save_run(candidate_path(split, args.debug), rows, scores, [q["query_id"] for q in qs])
+    print(f"후보 파일 저장: {candidate_path('dev', args.debug).parent} ({CANDIDATE_PARAMS})")
+
+    # 2) Kaggle 파일
+    report = {}
+    for name, params in settings.items():
+        dev_rows = top_rows(params, runs["dev"], CANDIDATE_DEPTH, n_items)
+        test_rows = top_rows(params, runs["test"], TOP_K, n_items)
+        path = write_kaggle(tag(name, args.debug), test_rows, test, item_id_list)
+        r = report[name] = {"params": params, "file": str(path),
+                            "dev_recall@10": recall_at_k_rows(dev_rows, gold, 10),
+                            "dev_recall@100": recall_at_k_rows(dev_rows, gold, 100),
+                            **train_item_share(test_rows, is_train)}
+        print(f"  {path.name:28s} dev R@10 {r['dev_recall@10']:.4f}, R@100 {r['dev_recall@100']:.4f} | "
+              f"test train 상품 비율: 상위10 {r['train_share_top10']:.3f}, 1등 {r['train_share_top1']:.3f}")
+    save_json(OUTPUT_DIR / "metrics" / f"{tag('hybrid', args.debug)}.json",
+              {"dense_run": DENSE_RUN, "candidate_params": CANDIDATE_PARAMS, "kaggle": report})
+
+
+if __name__ == "__main__":
+    main()

@@ -94,9 +94,11 @@ def item_tokens(tokenizer, catalog: list[dict], max_len: int = MAX_LEN) -> list[
 def load_reranker(name: str, device: str = "cpu"):
     """(토크나이저, 점수 1개를 내는 BERT 분류 모델). name = Hugging Face 모델 이름 또는 저장한 폴더."""
     tokenizer = AutoTokenizer.from_pretrained(name)
-    model = AutoModelForSequenceClassification.from_pretrained(name).to(device)
+    model = AutoModelForSequenceClassification.from_pretrained(name, dtype=torch.float32).to(device)
     if model.config.num_labels != 1:
         raise ValueError(f"{name}: 점수 1개를 내는 모델이 아님 (num_labels={model.config.num_labels})")
+    if model.config.model_type != "bert":
+        raise ValueError(f"{name}: BERT 모델이 아님 (model_type={model.config.model_type}) — pair_logits가 model.bert를 쓴다")
     if tokenizer.convert_tokens_to_ids("|") == tokenizer.unk_token_id:
         raise ValueError(f"{name}: 리뷰 구분자 '|'가 단어장에 없음")
     return tokenizer, model
@@ -127,13 +129,17 @@ def score(model, pairs: list[Pair], batch_size: int = 256, device="cpu", pad_id:
 
     길이가 비슷한 것끼리 묶으면 패딩이 줄어 빨라진다 → 길이순으로 정렬해 계산한 뒤 원래 자리에 써 넣는다 (Dense encode와 같음).
     """
+    was_training = model.training      # 채점 뒤에 원래 모드(학습/평가)로 되돌린다
     model.eval()
     order = np.argsort([len(p[0]) for p in pairs], kind="stable")
     out = np.empty(len(pairs), dtype=np.float32)
-    for start in range(0, len(order), batch_size):
-        rows = order[start:start + batch_size]
-        ids, types, mask = pad_pairs([pairs[i] for i in rows], pad_id)
-        out[rows] = pair_logits(model, ids.to(device), types.to(device), mask.to(device), device).cpu().numpy()
+    try:
+        for start in range(0, len(order), batch_size):
+            rows = order[start:start + batch_size]
+            ids, types, mask = pad_pairs([pairs[i] for i in rows], pad_id)
+            out[rows] = pair_logits(model, ids.to(device), types.to(device), mask.to(device), device).cpu().numpy()
+    finally:
+        model.train(was_training)
     return out
 
 
@@ -161,6 +167,9 @@ def score_candidates(model, review_ids: list[list[list[int]]], items: list[list[
         pairs = [x for q in range(start, end) for row in cand_rows[q]
                  for x in pair_inputs(layout, review_ids[q], items[row], special, max_len, review_share)]
         raw[start:end] = score(model, pairs, batch_size, device, pad_id).reshape(end - start, k, per)
+    # NaN이 하나라도 있으면 min-max가 그 행을 모두 0으로 만들어, 재순위화가 조용히 하이브리드 순서로 되돌아간다 → 멈춘다
+    if not np.isfinite(raw).all():
+        raise RuntimeError(f"cross-encoder 점수에 NaN/inf {int((~np.isfinite(raw)).sum())}개 (학습 발산?) → 멈춤")
     return raw.mean(axis=2), (raw if layout == "single" else None)
 
 
@@ -180,6 +189,8 @@ def fuse_rerank(rows: np.ndarray, hybrid_scores: np.ndarray, ce_scores: np.ndarr
     """
     if not 0 <= alpha <= 1:
         raise ValueError(f"alpha는 0~1: {alpha}")
+    if not rows.shape == hybrid_scores.shape == ce_scores.shape:
+        raise ValueError(f"모양이 다름: rows {rows.shape}, hybrid {hybrid_scores.shape}, ce {ce_scores.shape}")
     fused = (1 - alpha) * minmax_rows(hybrid_scores) + alpha * minmax_rows(ce_scores)
     order = np.argsort(-fused, axis=1, kind="stable")
     return np.take_along_axis(rows, order, axis=1)

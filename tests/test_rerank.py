@@ -157,6 +157,44 @@ def test_score_candidates_joint_scores_one_input_per_pair_in_any_chunk_size(monk
     assert np.allclose(again, scores, atol=1e-5)
 
 
+CANDS3 = np.array([[2, 0, 1], [1, 2, 0]])        # 질의 2개 × 후보 3개 × 리뷰 2개 → 후보 수 ≠ 리뷰 수 (축이 뒤바뀌면 드러남)
+
+
+def test_score_candidates_single_keeps_candidate_and_review_order_in_any_chunk_size(monkeypatch):
+    model = tiny_cross_encoder()
+
+    def check():
+        _, per_review = score_candidates(model, REVIEWS, ITEMS, CANDS3, "single", SPECIAL, max_len=32, review_share=8)
+        assert per_review.shape == (2, 3, 2)
+        for q in range(2):
+            for c in range(3):    # [질의, 후보] 칸 = 그 후보 상품과 질의 리뷰들을 따로 채점한 값
+                want = score(model, single_inputs(REVIEWS[q], ITEMS[CANDS3[q, c]], SPECIAL, 32, 8))
+                assert np.allclose(per_review[q, c], want, atol=1e-5)
+
+    check()
+    monkeypatch.setattr("src.rerank.CHUNK_INPUTS", 1)     # 질의 하나씩 묶어도 같아야 한다
+    check()
+
+
+def test_pair_logits_stays_float32_under_bf16_autocast(monkeypatch):
+    # CPU에서 bf16 autocast를 켜서 CUDA 경로를 흉내 낸다: .float()가 빠지면 classifier가 dtype 불일치로 죽는다
+    monkeypatch.setattr("src.rerank.autocast", lambda device: torch.autocast("cpu", dtype=torch.bfloat16))
+    model = tiny_cross_encoder().eval()
+    ids, types, mask = pad_pairs(PAIRS)
+    with torch.no_grad():
+        want = model(input_ids=ids, token_type_ids=types, attention_mask=mask).logits[:, 0]
+        got = pair_logits(model, ids, types, mask)
+    print("bf16 max diff", (got - want).abs().max().item())
+    assert got.dtype == torch.float32 and torch.allclose(got, want, atol=0.05)
+
+
+def test_score_candidates_stops_on_non_finite_scores(monkeypatch):
+    model = tiny_cross_encoder()
+    monkeypatch.setattr("src.rerank.score", lambda model, pairs, *a, **k: np.full(len(pairs), np.nan, dtype=np.float32))
+    with pytest.raises(RuntimeError):
+        score_candidates(model, REVIEWS, ITEMS, CANDS, "joint", SPECIAL, max_len=32, review_share=8)
+
+
 # ---------- 다시 줄 세우기 ----------
 
 ROWS = np.array([[10, 11, 12, 13]])            # 후보 (하이브리드 순서)
@@ -181,3 +219,12 @@ def test_fuse_rerank_mixes_minmax_scores():
     assert fuse_rerank(ROWS, HYB, CE, 0.5).tolist() == [[11, 10, 12, 13]]
     with pytest.raises(ValueError):
         fuse_rerank(ROWS, HYB, CE, 1.5)
+    with pytest.raises(ValueError):                       # 점수 표 모양이 후보와 다름
+        fuse_rerank(ROWS, HYB, CE[:, :2], 1.0)
+    # 2행: 위 행 + 둘째 행 (후보 20~23, 하이브리드 [0.4, 0.3, 0.2, 0.0] → min-max [1, 0.75, 0.5, 0],
+    # CE [0, 4, 2, 1] → [0, 1, 0.5, 0.25]). α = 0.5 → [0.5, 0.875, 0.5, 0.125]
+    # → 21이 1등, 20·22는 동점이라 하이브리드 순위가 높은 20이 앞, 마지막 23 → [21, 20, 22, 23]
+    rows2 = np.vstack([ROWS, [[20, 21, 22, 23]]])
+    hyb2 = np.vstack([HYB, [[0.4, 0.3, 0.2, 0.0]]])
+    ce2 = np.vstack([CE, [[0.0, 4.0, 2.0, 1.0]]])
+    assert fuse_rerank(rows2, hyb2, ce2, 0.5).tolist() == [[11, 10, 12, 13], [21, 20, 22, 23]]

@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from src.losses import init_bias, listwise_loss, pointwise_loss
+from src.losses import group_listwise_loss, init_bias, listwise_loss, pointwise_loss
 
 S = torch.tensor([[2.0, 0.0],
                   [1.0, 1.0]])   # 행 = 질의, 열 = 상품, 대각선 = 정답
@@ -39,3 +39,18 @@ def test_pointwise_depends_on_absolute_scores():
 
 def test_init_bias_is_midpoint_of_positive_and_negative_means():
     assert init_bias(S) == pytest.approx(1.0)
+
+
+# ---------- 재순위화: 정답 = 0번 칸 ----------
+
+def test_group_listwise_matches_hand_calculation():
+    scores = torch.tensor([[2.0, 0.0, 0.0],
+                           [0.0, 1.0, 1.0]])   # 행 = 질의, 0번 칸 = 정답, 나머지 = 오답
+    expected = (math.log(1 + 2 * math.exp(-2)) + math.log(1 + 2 * math.e)) / 2
+    assert group_listwise_loss(scores).item() == pytest.approx(expected, rel=1e-5)
+
+
+def test_group_listwise_shrinks_as_the_answer_score_grows():
+    low = group_listwise_loss(torch.tensor([[0.0, 1.0, 1.0]]))
+    high = group_listwise_loss(torch.tensor([[3.0, 1.0, 1.0]]))
+    assert high.item() < low.item()

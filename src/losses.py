@@ -27,3 +27,12 @@ def init_bias(scores: torch.Tensor) -> float:
     pos_mean = diag_sum / n
     neg_mean = (scores.sum() - diag_sum) / (n * n - n)
     return float((pos_mean + neg_mean) / 2)
+
+
+def group_listwise_loss(scores: torch.Tensor) -> torch.Tensor:
+    """재순위화용 list-wise: 점수표 [질의 × 그룹], 행마다 0번 칸 = 정답, 나머지 = 후보에서 고른 오답.
+
+    행마다 softmax → 정답 칸의 −log 확률 평균 (G지선다 객관식). listwise_loss와 같은 식이고 정답 칸 위치만 다르다.
+    """
+    labels = torch.zeros(scores.shape[0], dtype=torch.long, device=scores.device)
+    return F.cross_entropy(scores, labels)

@@ -1,8 +1,10 @@
 import numpy as np
 import pytest
 
-from scripts.dense_encode import encode_pair, parse_run
+from scripts.dense_encode import encode_what, files_to_make, parse_run
+from scripts.hybrid_files import embedding_path
 from src.dense import encode, item_ids, query_ids
+from src.retrieval import save_embeddings
 from tests.test_dense import StubTokenizer, tiny_bert
 
 
@@ -24,11 +26,20 @@ def test_parse_run_rejects_other_names():
         parse_run("bm25plus")
 
 
-def test_encode_pair_encodes_items_and_queries_with_one_model():
+def test_files_to_make_adds_trainpart_queries_and_can_skip_existing(tmp_path, monkeypatch):
+    monkeypatch.setattr("scripts.hybrid_files.OUTPUT_DIR", tmp_path)
+    assert files_to_make("toy", "trainpart", skip_existing=False) == ["items", "dev", "trainpart"]
+    assert files_to_make("toy", "full", skip_existing=False) == ["items", "test"]
+    save_embeddings(embedding_path("toy", "trainpart", "items"), np.zeros((1, 2)), ["I0"])
+    assert files_to_make("toy", "trainpart", skip_existing=True) == ["dev", "trainpart"]       # 있는 파일은 건너뜀
+    assert files_to_make("toy", "trainpart", skip_existing=False) == ["items", "dev", "trainpart"]   # 기본: 모두 다시
+
+
+def test_encode_what_encodes_items_or_one_split_of_queries():
     tok, model = SmallStub(), tiny_bert()
     catalog = [{"item_id": "I0", "title": "red mug"}, {"item_id": "I1", "title": "a b c d e f g h"}]
-    queries = [{"query_id": "q1", "reviews": [{"text": "nice mug"}, {"text": "red"}]}]
-    item_embs, query_embs = encode_pair(tok, model, catalog, queries, item_len=4, device="cpu")
-    assert item_embs.shape == (2, 32) and query_embs.shape == (1, 32)
-    assert np.allclose(item_embs, encode(model, item_ids(tok, catalog, 4)))   # 상품은 item_len에서 자른다
-    assert np.allclose(query_embs, encode(model, query_ids(tok, queries)))
+    queries_of = {"trainpart": [{"query_id": "q1", "reviews": [{"text": "nice mug"}, {"text": "red"}]}]}
+    embs, ids = encode_what(tok, model, "items", catalog, queries_of, item_len=4, device="cpu")
+    assert ids == ["I0", "I1"] and np.allclose(embs, encode(model, item_ids(tok, catalog, 4)))   # 상품은 item_len에서 자른다
+    embs, ids = encode_what(tok, model, "trainpart", catalog, queries_of, item_len=4, device="cpu")
+    assert ids == ["q1"] and np.allclose(embs, encode(model, query_ids(tok, queries_of["trainpart"])))

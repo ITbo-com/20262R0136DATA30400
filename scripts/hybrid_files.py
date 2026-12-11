@@ -17,7 +17,7 @@ def tag(name: str, debug: bool) -> str:
 
 
 def embedding_path(run: str, model_data: str, what: str) -> Path:
-    """Dense 벡터 파일. model_data = trainpart|full (만든 모델), what = items|dev|test.
+    """Dense 벡터 파일. model_data = trainpart|full (만든 모델), what = items|dev|test|trainpart.
 
     예: outputs/embeddings/dense_listwise_384_trainpart_items.npz
     """

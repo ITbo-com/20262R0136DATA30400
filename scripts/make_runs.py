@@ -46,7 +46,9 @@ def idf_reviews(split: str, trainpart: list[dict], dev: list[dict]) -> list[dict
     """리뷰 IDF를 셀 train 질의들 = 검색할 질의 자신은 뺀다 (모의고사 dev를 수능 test와 같은 조건으로).
 
     dev → trainpart 18,000건, test → train 20,000건 전부,
-    trainpart → trainpart 18,000건 (dev와 같은 재료. 검색하는 질의 자신의 리뷰도 들어가지만 18,000개 중 1개라 영향은 무시할 만함)
+    trainpart → trainpart 18,000건 (dev와 같은 재료). 검색하는 질의 자신의 리뷰도 들어가 그 질의 단어들의 리뷰 빈도가 1씩 커진다
+    → 드문 단어의 가중치가 최대 약 10% 줄지만, 2,000건 표본에서 자기 리뷰를 정확히 뺀 IDF와 비교해 상위 10 겹침 99.4%,
+    R@10 차이 0.0015 (2026-12-11 측정) → 학습 오답 후보용으로는 무시
     """
     if split in ("dev", "trainpart"):
         return trainpart
@@ -109,7 +111,7 @@ def main() -> None:
     item_id_list = [item["item_id"] for item in catalog]
     depth = min(DEPTH, len(catalog))   # --debug의 작은 catalog에서도 동작하게
     queries_of = {"dev": dev, "test": test, "trainpart": trainpart}
-    rows_of = {}   # (검색기, split) → rows
+    rows_of = {}   # (검색기, split) → rows. 화면에 점수를 낼 dev·trainpart만 (test는 정답이 없고 메모리만 큼)
 
     # Dense 먼저: 벡터 파일이 없으면 BM25에 10분을 쓰기 전에 바로 멈춘다
     if not args.bm25_only:
@@ -117,14 +119,15 @@ def main() -> None:
         hint = f"python -m scripts.dense_encode --run {args.dense}" + (" --debug" if args.debug else "")
         rows = write_dense_runs(tag(args.dense, args.debug), item_id_list,
                                 {split: queries_of[split] for split in dense_splits}, depth, hint)
-        rows_of.update({(args.dense, split): r for split, r in rows.items()})
+        rows_of.update({(args.dense, s): r for s, r in rows.items() if s != "test"})
     for name, splits in bm25_splits(args.trainpart_only).items():
         start = time.time()
         rows = write_bm25_runs(name, catalog, trainpart, dev, test, depth, args.debug, splits)
-        rows_of.update({(name, split): r for split, r in rows.items()})
+        rows_of.update({(name, s): r for s, r in rows.items() if s != "test"})
         print(f"[{name}] 순위표 저장: {', '.join(splits)} ({(time.time() - start) / 60:.1f}분)")
 
-    for split, note in (("dev", ""), ("trainpart", " — Dense는 학습 때 본 질의라 부풀려짐")):
+    for split in ("dev", "trainpart"):
+        note = " — Dense는 학습 때 본 질의라 부풀려짐" if split == "trainpart" and (args.dense, "trainpart") in rows_of else ""
         mine = {name: r for (name, s), r in rows_of.items() if s == split}
         if not mine:
             continue

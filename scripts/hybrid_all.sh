@@ -13,7 +13,7 @@ exec > >(tee -a outputs/logs/hybrid_all.log) 2>&1   # 이후 모든 출력: 화�
 trap 'echo "[hybrid_all] 중단: exit $? (line $LINENO) $(date)"' ERR
 echo "[hybrid_all] 시작 $(date) commit $(git rev-parse --short HEAD)"
 
-# 1) 디스크: 벡터 약 0.4GB + 순위표 약 0.7GB → 2GB 이상 필요
+# 1) 디스크: 벡터 약 0.4GB + 순위표 약 1.0GB → 2GB 이상 필요
 free_gb=$(df -Pk . | awk 'NR == 2 {print int($4 / 1024 / 1024)}')
 if [ -z "$free_gb" ] || [ "$free_gb" -lt 2 ]; then
   echo "디스크 여유 ${free_gb:-?}GB < 2GB → 중단 (outputs/models의 필요 없는 모델을 지우고 다시 실행)"

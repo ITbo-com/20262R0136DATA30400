@@ -1,6 +1,7 @@
 """하이브리드 최종 합치기 (CPU, 스펙 7-2): 재순위화용 후보 100개 파일 + Kaggle 제출 파일.
 
 실행: python -m scripts.hybrid [--debug]   (약 5분)
+먼저 옮겨 적은 상수를 outputs/metrics/hybrid_tune.csv와 대조해 검산하고, 어긋나면 파일을 쓰기 전에 멈춘다.
 아래 상수는 scripts.hybrid_tune의 ③ 리뷰 IDF 판단, ④ 최종 선택을 사람이 옮겨 적는다 (처음 값 = 교과서 RRF).
 결과:
   outputs/candidates/hybrid_<dev|test>.npz   CANDIDATE_PARAMS로 질의마다 상위 100개 (rows, scores, query_ids)
@@ -9,13 +10,14 @@
   outputs/metrics/hybrid.json                파일마다 설정, dev R@10·R@100, test 예측의 train 상품 비율
 """
 import argparse
+import csv
 from pathlib import Path
 
 import numpy as np
 
 from scripts.dense_train import load_splits, save_json
 from scripts.hybrid_files import DENSE_RUN, candidate_path, run_path, tag
-from scripts.hybrid_tune import fuse_with
+from scripts.hybrid_tune import final_choice, fuse_with, keep_review_idf, params_of, review_idf_gain, score_setting
 from src.evaluate import gold_rows, recall_at_k_rows
 from src.retrieval import load_run, save_run
 from src.submission import validate_submission, write_submission
@@ -42,7 +44,8 @@ def kaggle_settings(strong: str, candidate: dict, submit: dict) -> dict[str, dic
     extra = [("hybrid_cand", candidate)] + [(f"hybrid_alpha{a}", {**submit, "alpha": a}) for a in alpha_variants(submit["alpha"])]
     for name, params in extra:
         same_as_strong = params["alpha"] == 0 and params["bm25"] == strong   # α = 0 → 강화 BM25 단독 파일과 같음
-        if params not in settings.values() and not same_as_strong:
+        same_as_dense = params["alpha"] == 1                                 # α = 1 → Dense 단독 (Dense 단계에서 이미 제출)
+        if params not in settings.values() and not same_as_strong and not same_as_dense:
             settings[name] = params
     return settings
 
@@ -61,6 +64,42 @@ def write_kaggle(name: str, rows: np.ndarray, test: list[dict], item_id_list: li
     write_submission(preds, test_ids, path)
     validate_submission(path, test_ids, set(item_id_list))
     return path
+
+
+def read_tune_table(path: Path) -> list[dict]:
+    """hybrid_tune.csv → 표 (k 빈칸 = None, 숫자는 원래 타입으로 되돌린다)."""
+    with Path(path).open(newline="", encoding="utf-8") as f:
+        return [{"dense": r["dense"], "bm25": r["bm25"], "method": r["method"],
+                 "k": int(r["k"]) if r["k"] else None, "alpha": float(r["alpha"]),
+                 "recall@10": float(r["recall@10"]), "recall@100": float(r["recall@100"])}
+                for r in csv.DictReader(f)]
+
+
+def copy_problems(table: list[dict], dense: str, strong: str, candidate: dict, submit: dict,
+                  dev_scores: dict[str, tuple[float, float]]) -> list[str]:
+    """옮겨 적은 상수 검산. 빈 목록 = 통과.
+
+    1) 튜닝 표의 Dense = DENSE_RUN  2) 상수 = 표로 다시 계산한 ③·④
+    3) 지금 순위표로 다시 잰 dev 점수 = 표의 점수 (결과가 결정적이므로 정확히 같아야 한다; 다르면 순위표가 튜닝 때와 다름)
+    """
+    problems = []
+    tuned = sorted({r["dense"] for r in table})
+    if tuned != [dense]:
+        problems.append(f"튜닝 표의 Dense {tuned} ≠ DENSE_RUN {dense!r}")
+    keep = keep_review_idf(review_idf_gain(table))
+    best_cand, best_submit = final_choice(table, keep)
+    expected = {"STRONG_BM25": ("bm25plus" if keep else "bm25_title3", strong),
+                "CANDIDATE_PARAMS": (params_of(best_cand), candidate),
+                "SUBMIT_PARAMS": (params_of(best_submit), submit)}
+    for name, (want, copied) in expected.items():
+        if want != copied:
+            problems.append(f"{name} = {copied} 인데 튜닝 결과는 {want}")
+    for name, params in (("CANDIDATE_PARAMS", candidate), ("SUBMIT_PARAMS", submit)):
+        row = next((r for r in table if params_of(r) == params), None)
+        if row is not None and (row["recall@10"], row["recall@100"]) != dev_scores[name]:
+            problems.append(f"{name}의 dev 점수 {dev_scores[name]} ≠ 튜닝 표 {(row['recall@10'], row['recall@100'])} "
+                            "→ 순위표가 튜닝 때와 다름 (make_runs·hybrid_tune 다시)")
+    return problems
 
 
 def top_rows(params: dict | None, split_runs: dict, top: int, n_items: int) -> np.ndarray:
@@ -83,7 +122,7 @@ def main() -> None:
     for label, params in (("CANDIDATE_PARAMS", CANDIDATE_PARAMS), ("SUBMIT_PARAMS", SUBMIT_PARAMS)):
         if params["alpha"] in (0.0, 1.0):
             print(f"주의: {label}는 α = {params['alpha']} → 단독 검색기 (하이브리드 아님)")
-    names = {DENSE_RUN, STRONG_BM25, *(s["bm25"] for s in settings.values() if s is not None)}
+    names = {DENSE_RUN, STRONG_BM25, CANDIDATE_PARAMS["bm25"], SUBMIT_PARAMS["bm25"], *(s["bm25"] for s in settings.values() if s is not None)}
     hint = "python -m scripts.make_runs" + (" --debug" if args.debug else "")
     runs = {split: {name: load_run(require(run_path(tag(name, args.debug), split), hint),
                                    [q["query_id"] for q in qs]) for name in names}
@@ -91,6 +130,21 @@ def main() -> None:
     gold = gold_rows(dev, item_id_list)
     is_train = np.zeros(n_items, dtype=bool)
     is_train[gold_rows(trainpart + dev, item_id_list)] = True   # train 20,000건의 정답 상품
+
+    # 0) 옮겨 적은 상수 검산 (어긋나면 아무 파일도 쓰기 전에 멈춘다)
+    tune_path = require(OUTPUT_DIR / "metrics" / f"{tag('hybrid_tune', args.debug)}.csv",
+                        "python -m scripts.hybrid_tune" + (" --debug" if args.debug else ""))
+    dev_scores = {}
+    for name, params in (("CANDIDATE_PARAMS", CANDIDATE_PARAMS), ("SUBMIT_PARAMS", SUBMIT_PARAMS)):
+        r = score_setting(params, runs["dev"], DENSE_RUN, gold, n_items)
+        dev_scores[name] = (r["recall@10"], r["recall@100"])
+    problems = copy_problems(read_tune_table(tune_path), DENSE_RUN, STRONG_BM25, CANDIDATE_PARAMS, SUBMIT_PARAMS, dev_scores)
+    for problem in problems:
+        print(f"주의: {problem}")
+    if problems and not args.debug:
+        raise SystemExit("hybrid_tune의 ③·④와 hybrid.py 상수가 맞지 않아 멈춤 (--debug에서는 경고만)")
+    if not problems:
+        print("검산 통과: hybrid.py 상수 = hybrid_tune ③·④, dev 점수도 튜닝 표와 같음")
 
     # 1) 후보 파일: 다음 단계(cross-encoder 재순위화, LTR)의 입력
     for split, qs in queries.items():

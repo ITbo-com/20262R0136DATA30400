@@ -1,6 +1,9 @@
+import csv
+
 import numpy as np
 
-from scripts.hybrid import EQUAL_PARAMS, alpha_variants, kaggle_settings, train_item_share, write_kaggle
+from scripts.hybrid import (EQUAL_PARAMS, alpha_variants, copy_problems, kaggle_settings, read_tune_table,
+                            train_item_share, write_kaggle)
 
 SUBMIT = {"bm25": "bm25plus", "method": "rrf", "k": 30, "alpha": 0.7}
 
@@ -48,3 +51,37 @@ def test_kaggle_settings_skips_settings_that_repeat_another_file():
     # SUBMIT α = 0.1 → α 0.0 변형 = 강화 BM25 단독 파일과 같다
     low = {**SUBMIT, "alpha": 0.1}
     assert "hybrid_alpha0.0" not in kaggle_settings("bm25plus", low, low)
+    # α = 1.0 변형 = Dense 단독 → Dense 단계에서 이미 낸 파일과 같으므로 만들지 않는다
+    assert "hybrid_alpha1.0" not in kaggle_settings("bm25plus", {**SUBMIT, "alpha": 0.9}, {**SUBMIT, "alpha": 0.9})
+
+
+def tune_row(bm25, method, k, alpha, r10, r100, dense="d"):
+    return {"dense": dense, "bm25": bm25, "method": method, "k": k, "alpha": alpha,
+            "recall@10": r10, "recall@100": r100}
+
+
+TABLE = [tune_row("bm25_title3", "rrf", 60, 0.5, 0.60, 0.92), tune_row("bm25plus", "rrf", 60, 0.7, 0.62, 0.93),
+         tune_row("bm25plus", "cc", None, 0.8, 0.61, 0.95)]
+CAND = {"bm25": "bm25plus", "method": "cc", "k": None, "alpha": 0.8}
+TUNED_SUBMIT = {"bm25": "bm25plus", "method": "rrf", "k": 60, "alpha": 0.7}
+SCORES = {"CANDIDATE_PARAMS": (0.61, 0.95), "SUBMIT_PARAMS": (0.62, 0.93)}
+
+
+def test_read_tune_table_restores_types(tmp_path):
+    path = tmp_path / "hybrid_tune.csv"
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(TABLE[0]))
+        writer.writeheader()
+        writer.writerows(TABLE)
+    assert read_tune_table(path) == TABLE
+
+
+def test_copy_problems_passes_when_constants_match_tuning():
+    assert copy_problems(TABLE, "d", "bm25plus", CAND, TUNED_SUBMIT, SCORES) == []
+
+
+def test_copy_problems_catches_other_dense_wrong_copy_and_stale_runs():
+    assert len(copy_problems(TABLE, "other", "bm25plus", CAND, TUNED_SUBMIT, SCORES)) == 1                  # 다른 Dense로 튜닝
+    assert len(copy_problems(TABLE, "d", "bm25plus", CAND, {**TUNED_SUBMIT, "alpha": 0.5}, SCORES)) == 1    # 잘못 옮겨 적음
+    assert len(copy_problems(TABLE, "d", "bm25plus", CAND, TUNED_SUBMIT,
+                             {**SCORES, "SUBMIT_PARAMS": (0.60, 0.93)})) == 1                               # 순위표가 바뀜

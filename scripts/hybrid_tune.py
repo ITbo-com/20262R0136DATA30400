@@ -138,6 +138,8 @@ def main() -> None:
     print("④ 최종 선택 → scripts/hybrid.py에 옮겨 적기")
     strong = "bm25plus" if keep else "bm25_title3"
     print(f"  STRONG_BM25 = {strong!r}")
+    if args.dense != DENSE_RUN:
+        print(f"  (scripts/hybrid_files.py) DENSE_RUN = {args.dense!r}")
     print(f"  CANDIDATE_PARAMS = {params_of(candidate)}   "
           f"# dev R@100 {candidate['recall@100']:.4f}, R@10 {candidate['recall@10']:.4f}")
     print(f"  SUBMIT_PARAMS = {params_of(submit)}   "

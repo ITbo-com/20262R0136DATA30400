@@ -46,6 +46,20 @@ def test_write_kaggle_writes_validated_top10(tmp_path, monkeypatch):
     assert lines[2].split(",")[-1] == "I02"                            # 11등부터는 버린다
 
 
+def test_write_kaggle_leaves_no_file_when_validation_fails(tmp_path, monkeypatch):
+    # 검사에 실패하면 최종 CSV도 임시 CSV도 남지 않아야 한다 (깨진 파일이 제출 목록에 섞이면 안 됨)
+    monkeypatch.setattr("scripts.hybrid.OUTPUT_DIR", tmp_path)
+
+    def fail(*args, **kwargs):
+        raise ValueError("검사 실패")
+
+    monkeypatch.setattr("scripts.hybrid.validate_submission", fail)
+    rows = np.array([list(range(12))])
+    with pytest.raises(ValueError):
+        write_kaggle("toy", rows, [{"query_id": "TE0"}], [f"I{i:02d}" for i in range(12)])
+    assert list((tmp_path / "submissions").glob("*.csv")) == []
+
+
 def test_kaggle_settings_skips_settings_that_repeat_another_file():
     # 후보 설정 = SUBMIT의 α + 0.2 → 그 α 변형 파일은 hybrid_cand와 같으므로 만들지 않는다
     settings = kaggle_settings("bm25plus", {**SUBMIT, "alpha": 0.9}, SUBMIT)

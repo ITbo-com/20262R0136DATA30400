@@ -13,6 +13,7 @@
 """
 import argparse
 import csv
+import os
 from pathlib import Path
 
 import numpy as np
@@ -79,8 +80,16 @@ def write_kaggle(name: str, rows: np.ndarray, test: list[dict], item_id_list: li
     test_ids = [q["query_id"] for q in test]
     preds = {qid: [item_id_list[i] for i in row[:TOP_K]] for qid, row in zip(test_ids, rows)}
     path = OUTPUT_DIR / "submissions" / f"{name}.csv"
-    write_submission(preds, test_ids, path)
-    validate_submission(path, test_ids, set(item_id_list))
+    # 최종 경로에 바로 쓰면 도중에 죽거나 검사에 실패할 때 깨진 CSV가 제출 폴더에 남는다
+    # → 같은 폴더의 임시 파일에 쓰고 검사까지 통과한 뒤에만 os.replace로 바꾼다 (실패하면 임시 파일을 지우고 예외를 올림)
+    tmp = path.with_name(path.stem + ".partial.csv")
+    try:
+        write_submission(preds, test_ids, tmp)
+        validate_submission(tmp, test_ids, set(item_id_list))
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 

@@ -3,6 +3,7 @@
 hybrid → outputs/candidates/ → rerank_train → outputs/models/, outputs/rerank/ → rerank_tune → rerank_choice.json
 → rerank_predict → outputs/rerank/, outputs/submissions/
 """
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -20,13 +21,13 @@ DEBUG_CONFIG = {"epochs": 1, "queries_per_step": 2, "group_size": 4, "max_len": 
 
 
 def make_config(layout: str, debug: bool, epochs: int | None = None) -> RerankConfig:
-    """학습·예측이 같은 설정(특히 max_len, review_share)을 쓰도록 한 곳에서 만든다."""
+    """학습·예측이 같은 설정(특히 max_len, review_share)을 쓰도록 한 곳에서 만든다.
+    --debug면 DEBUG_CONFIG가 epochs 인자보다 우선한다 (full --debug도 1 epoch)."""
     cfg = RerankConfig(layout=layout)
     if epochs is not None:
-        cfg.epochs = epochs
+        cfg = replace(cfg, epochs=epochs)
     if debug:
-        for key, value in DEBUG_CONFIG.items():
-            setattr(cfg, key, value)
+        cfg = replace(cfg, **DEBUG_CONFIG)   # 없는 필드 이름(오타)이면 TypeError
     return cfg
 
 
@@ -42,6 +43,8 @@ def score_path(layout: str, model_data: str, split: str, debug: bool) -> Path:
 
 def train_metrics_path(layout: str, data: str, debug: bool) -> Path:
     """rerank_train 기록. trainpart → rerank_joint.json, full → rerank_joint_full.json"""
+    if data not in ("trainpart", "full"):
+        raise ValueError(f"data는 trainpart|full: {data!r}")
     name = f"rerank_{layout}" + ("_full" if data == "full" else "")
     return OUTPUT_DIR / "metrics" / f"{tag(name, debug)}.json"
 
@@ -61,7 +64,9 @@ def choice_path(debug: bool) -> Path:
 
 def submission_name(layout: str, model_data: str, fused: bool, debug: bool) -> str:
     """Kaggle 파일 이름. 예: rerank_joint (trainpart 모델, α = 1), rerank_single_full_fused (full 모델, 고른 α)"""
-    name = f"rerank_{layout}" + ("_full" if model_data == "full" else "") + ("_fused" if fused else "")
+    if model_data not in ("trainpart", "full"):
+        raise ValueError(f"data는 trainpart|full: {model_data!r}")
+    name =f"rerank_{layout}" + ("_full" if model_data == "full" else "") + ("_fused" if fused else "")
     return tag(name, debug)
 
 

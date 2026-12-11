@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+import scripts.rerank_files as rerank_files
 from scripts.hybrid_files import candidate_path
 from scripts.rerank_files import (choice_path, load_candidates, make_config, model_dir, predict_metrics_path,
                                   score_path, submission_name, train_metrics_path, tune_path)
@@ -20,13 +21,19 @@ def test_file_names_follow_one_rule(tmp_path, monkeypatch):
     assert choice_path(True) == tmp_path / "metrics" / "rerank_choice_debug.json"
     assert submission_name("joint", "trainpart", fused=False, debug=False) == "rerank_joint"
     assert submission_name("single", "full", fused=True, debug=True) == "rerank_single_full_fused_debug"
+    with pytest.raises(ValueError):
+        train_metrics_path("joint", "ful", False)
 
 
-def test_make_config_is_small_only_for_debug():
+def test_make_config_is_small_only_for_debug(monkeypatch):
     assert make_config("single", debug=False) == RerankConfig(layout="single")
     assert make_config("joint", debug=False, epochs=1).epochs == 1
     small = make_config("joint", debug=True)
-    assert (small.epochs, small.max_len, small.review_share, small.group_size) == (1, 128, 64, 4)
+    assert (small.epochs, small.queries_per_step, small.max_len, small.review_share, small.group_size) == (1, 2, 128, 64, 4)
+    # 오타난 설정 이름은 조용히 무시되지 않고 TypeError로 멈춘다
+    monkeypatch.setitem(rerank_files.DEBUG_CONFIG, "review_shar", 1)
+    with pytest.raises(TypeError):
+        make_config("joint", debug=True)
 
 
 def test_load_candidates_stops_when_the_file_is_missing_or_too_shallow(tmp_path, monkeypatch):

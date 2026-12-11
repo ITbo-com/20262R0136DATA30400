@@ -25,7 +25,7 @@ DEPTH = 1000   # 질의마다 남길 등수 (BM25 R@1000 0.9745)
 # BM25 종류. k1, b는 scripts.bm25plus_tune의 "최종 선택"을 옮겨 적는다 (기본 BM25는 scripts/bm25.py와 같은 값)
 BM25_VARIANTS = {
     "bm25": {"title_repeat": 1, "review_idf": False, "k1": 3.0, "b": 1.0},
-    "bm25_title3": {"title_repeat": 3, "review_idf": False, "k1": 3.0, "b": 1.0},
+    "bm25_title3": {"title_repeat": 3, "review_idf": False, "k1": 4.0, "b": 1.0},   # bm25plus_tune: R@10 0.5125 vs (3.0, 1.0) 0.5060
     "bm25plus": {"title_repeat": 3, "review_idf": True, "k1": 3.0, "b": 1.0},
 }
 # (검색할 split, 그 split의 벡터를 만든 모델): 같은 모델이 만든 상품·질의 벡터끼리만 짝짓는다 (벡터 공간이 다름)

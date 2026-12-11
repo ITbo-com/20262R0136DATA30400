@@ -1,5 +1,6 @@
 """Dense 검색 (bi-encoder): 질의·상품 토큰 만들기 → BERT 평균 pooling 벡터 → 내적 검색."""
 import contextlib
+import itertools
 
 import numpy as np
 import torch
@@ -31,13 +32,13 @@ def pack_query(review_ids: list[list[int]], max_len: int, cls_id: int, sep_id: i
 
 def pad_batch(id_lists: list[list[int]], pad_id: int = 0) -> tuple[torch.Tensor, torch.Tensor]:
     """길이가 다른 토큰 목록들 → (input_ids, attention_mask) [B × 가장 긴 길이]. 빈칸은 pad_id, mask 0."""
-    width = max(len(x) for x in id_lists)
-    ids = torch.full((len(id_lists), width), pad_id, dtype=torch.long)
-    mask = torch.zeros((len(id_lists), width), dtype=torch.long)
-    for i, x in enumerate(id_lists):
-        ids[i, :len(x)] = torch.tensor(x, dtype=torch.long)
-        mask[i, :len(x)] = 1
-    return ids, mask
+    # 행마다 torch.tensor를 만들면 느려서(배치 256개에 십수 ms) numpy로 한 번에 채운다. 결과(값·dtype·모양)는 같다.
+    # mask[i, j] = j < len(i번째) → 불리언 마스크 대입은 행 순서대로 채우므로 각 행 앞쪽 칸에 그 행의 토큰이 차례로 들어간다.
+    lengths = np.fromiter((len(x) for x in id_lists), dtype=np.int64, count=len(id_lists))
+    mask = np.arange(lengths.max()) < lengths[:, None]
+    ids = np.full(mask.shape, pad_id, dtype=np.int64)
+    ids[mask] = np.fromiter(itertools.chain.from_iterable(id_lists), dtype=np.int64, count=int(lengths.sum()))
+    return torch.from_numpy(ids), torch.from_numpy(mask.astype(np.int64))
 
 
 def mean_pool(hidden: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:

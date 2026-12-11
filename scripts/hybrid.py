@@ -8,7 +8,8 @@
                                              (trainpart = 재순위화 학습의 오답 후보, 재순위화 스펙 3절. 마지막에 쓴다)
   outputs/submissions/<이름>.csv              kaggle_settings()의 파일들 (모두 형식 검사)
                                              — 제출할 파일 = 이번 실행이 출력한 목록 (= hybrid.json의 kaggle; 폴더에 남은 예전 hybrid_alpha*.csv는 무시)
-  outputs/metrics/hybrid.json                파일마다 설정, dev R@10·R@100, test 예측의 train 상품 비율
+  outputs/metrics/hybrid.json                파일마다 설정, dev R@10·R@100, test 예측의 train 상품 비율,
+                                             후보 깊이·후보 점검(dev·trainpart의 R@10, R@200, 정답이 상위 200 밖인 건수)
 """
 import argparse
 import csv
@@ -66,6 +67,8 @@ def candidate_stats(rows: np.ndarray, gold: np.ndarray, neg_depth: int = NEG_DEP
     trainpart 후보는 Dense가 학습 때 본 질의라 정답이 위에 몰린다 (부풀림 정도 기록용).
     정답이 범위 밖이어도 학습 그룹에는 정답을 직접 넣으므로 학습은 문제없다.
     """
+    if rows.shape[1] < neg_depth:
+        raise ValueError(f"후보 깊이 {rows.shape[1]} < neg_depth {neg_depth}: 상위 {neg_depth} 통계를 낼 수 없음")
     inside = (rows[:, :neg_depth] == gold[:, None]).any(axis=1)
     return {"recall@10": recall_at_k_rows(rows, gold, 10), f"recall@{neg_depth}": float(inside.mean()),
             f"outside_top{neg_depth}": int((~inside).sum())}
@@ -143,7 +146,10 @@ def main() -> None:
                                    [q["query_id"] for q in qs]) for name in names}
             for split, qs in queries.items()}
     # trainpart: 후보에 쓰는 두 순위표만 (make_runs --trainpart-only로도 만들 수 있다)
-    runs["trainpart"] = {name: load_run(require(run_path(tag(name, args.debug), "trainpart"), hint + " (또는 --trainpart-only)"),
+    debug_flag = " --debug" if args.debug else ""
+    trainpart_hint = (f"python -m scripts.make_runs --trainpart-only{debug_flag}  (trainpart 질의 벡터가 없으면 먼저 "
+                      f"python -m scripts.dense_encode --skip-existing{debug_flag})")
+    runs["trainpart"] = {name: load_run(require(run_path(tag(name, args.debug), "trainpart"), trainpart_hint),
                                         [q["query_id"] for q in trainpart])
                          for name in (DENSE_RUN, CANDIDATE_PARAMS["bm25"])}
     gold = gold_rows(dev, item_id_list)
@@ -167,6 +173,8 @@ def main() -> None:
 
     # 1) 후보 파일: 다음 단계(cross-encoder 재순위화, LTR)의 입력. trainpart를 마지막에 쓴다
     #    → hybrid_trainpart.npz가 있으면 dev·test도 깊이 300으로 다시 만들어진 것 (scripts/rerank_dev.sh가 준비 단계를 건너뛰는 기준)
+    # 중간에 멈추면 "준비 끝" 표시(trainpart 후보)가 남지 않게 먼저 지운다
+    candidate_path("trainpart", args.debug).unlink(missing_ok=True)
     candidates = {}
     for split, qs in (*queries.items(), ("trainpart", trainpart)):
         rows, scores = fuse_with(CANDIDATE_PARAMS, runs[split], DENSE_RUN, CANDIDATE_DEPTH, n_items)

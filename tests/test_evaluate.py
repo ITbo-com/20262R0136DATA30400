@@ -52,3 +52,9 @@ def test_recall_at_k_rows_matches_recall_at_k():
 def test_recall_at_k_rows_rejects_k_beyond_depth():
     with pytest.raises(ValueError):
         recall_at_k_rows(np.zeros((1, 3), dtype=int), np.zeros(1, dtype=int), k=4)
+
+
+def test_recall_at_k_rows_rejects_mismatched_query_counts():
+    # 길이 1짜리가 섞이면 numpy가 조용히 늘려 계산해 버리므로 막는다
+    with pytest.raises(ValueError):
+        recall_at_k_rows(np.array([[3, 1], [0, 2], [1, 3]]), np.array([3]), k=1)

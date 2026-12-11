@@ -121,3 +121,40 @@ def test_batching_does_not_change_results():
     all_at_once = bm25.search(queries, k=3, batch_size=250)
     assert np.array_equal(one_by_one[0], all_at_once[0])
     assert np.allclose(one_by_one[1], all_at_once[1])
+
+
+# ---------- 리뷰 IDF (질의 쪽 가중치) ----------
+# 리뷰 묶음 3개: apple은 3개 모두, red·car는 1개, green은 0개, banana는 상품 단어장에 없음
+REVIEWS = ["apple red", "apple", "apple car banana"]
+
+
+def test_query_idf_is_off_by_default():
+    bm25 = fitted()
+    assert bm25.query_idf is None
+    s = scores_by_doc(bm25, "red apple")
+    expected = bm25.weights[0, col(bm25, "red")] + bm25.weights[0, col(bm25, "apple")]
+    assert s[0] == pytest.approx(expected, rel=1e-5)
+
+
+def test_query_idf_matches_hand_calculation():
+    bm25 = fitted().fit_query_idf(REVIEWS)
+    # N = 3. apple: df_r 3 → log(1 + 0.5/3.5) = log(8/7), red: df_r 1 → log(1 + 2.5/1.5) = log(8/3)
+    assert bm25.query_idf[col(bm25, "apple")] == pytest.approx(math.log(8 / 7), rel=1e-5)
+    assert bm25.query_idf[col(bm25, "red")] == pytest.approx(math.log(8 / 3), rel=1e-5)
+    # 리뷰에 흔한 단어일수록 질의 가중치가 작다
+    assert bm25.query_idf[col(bm25, "apple")] < bm25.query_idf[col(bm25, "red")]
+
+
+def test_query_idf_is_largest_for_words_absent_from_reviews():
+    bm25 = fitted().fit_query_idf(REVIEWS)
+    # green: 리뷰에 없음 → df_r 0 → log(1 + 3.5/0.5) = log 8 (가장 큼)
+    assert bm25.query_idf[col(bm25, "green")] == pytest.approx(math.log(8), rel=1e-5)
+    assert bm25.query_idf.max() == bm25.query_idf[col(bm25, "green")]
+
+
+def test_search_multiplies_query_words_by_query_idf():
+    bm25 = fitted().fit_query_idf(REVIEWS)
+    s = scores_by_doc(bm25, "red apple")
+    expected = (bm25.weights[0, col(bm25, "red")] * math.log(8 / 3)
+                + bm25.weights[0, col(bm25, "apple")] * math.log(8 / 7))
+    assert s[0] == pytest.approx(expected, rel=1e-5)

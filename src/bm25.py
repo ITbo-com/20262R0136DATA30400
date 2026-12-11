@@ -41,6 +41,11 @@ def tokenize(text: str, stem: bool = True) -> list[str]:
 QUERY_TF_MODES = ("raw", "log", "binary")  # 질의 안에서 여러 번 나온 단어를 몇 번으로 칠지
 
 
+def bm25_idf(df: np.ndarray, n_docs: int) -> np.ndarray:
+    """IDF(t) = log(1 + (문서 수 − df + 0.5) / (df + 0.5)). df = 단어 t가 나온 문서 수. 드문 단어일수록 크다."""
+    return np.log(1 + (n_docs - df + 0.5) / (df + 0.5)).astype(np.float32)
+
+
 class BM25:
     """Okapi BM25 검색기.
 
@@ -55,6 +60,7 @@ class BM25:
         self.b = b                # 길이 보정 정도: 0이면 보정 없음, 1이면 길이에 정비례해서 깎는다
         self.stem = stem
         self.query_tf = query_tf
+        self.query_idf = None     # 질의 쪽 단어 가중치 (fit_query_idf를 부르면 생긴다)
 
     def _analyze(self, text: str) -> list[str]:
         return tokenize(text, stem=self.stem)
@@ -67,7 +73,7 @@ class BM25:
 
         # [2] IDF: df(t) = 단어 t가 나온 문서 수 = 열마다 0이 아닌 칸의 개수
         df = np.bincount(tf.indices, minlength=tf.shape[1])
-        self.idf = np.log(1 + (n_docs - df + 0.5) / (df + 0.5)).astype(np.float32)
+        self.idf = bm25_idf(df, n_docs)
 
         # [3] 문서마다 길이 보정 값: k1 · (1 − b + b · 문서 길이 / 평균 길이)
         doc_len = np.asarray(tf.sum(axis=1)).ravel()
@@ -82,13 +88,31 @@ class BM25:
         self._weights_t = tf.T.tocsr()     # Wᵀ [V × 문서 수]: search에서 매번 전치하지 않도록 미리 만든다
         return self
 
+    def fit_query_idf(self, review_docs: list[str]) -> "BM25":
+        """질의 쪽 단어 가중치 = 리뷰 IDF. 리뷰에 흔한 말(love, would, nice)의 질의 가중치를 낮춘다.
+
+        review_docs: 리뷰 묶음 문자열들 (질의 하나의 리뷰 5개를 이어 붙인 것 = query_text).
+        df_r(t) = t가 나오는 리뷰 묶음 수. 상품 단어장 기준으로 센다 (단어장 밖 단어는 검색에서 어차피 버려짐).
+        리뷰에 한 번도 안 나온 단어는 df_r = 0 → 최댓값.
+        부르지 않으면 query_idf = None → 질의 가중치는 질의 안 횟수 그대로 (기본 BM25와 완전히 같음).
+        """
+        counts = self.vectorizer.transform(review_docs).tocsr()
+        df = np.bincount(counts.indices, minlength=counts.shape[1])
+        self.query_idf = bm25_idf(df, counts.shape[0])
+        return self
+
     def _query_matrix(self, queries: list[str]):
-        """질의들 → Q [질의 수 × V]. 단어장에 없는 단어(상품 문서에 한 번도 안 나온 단어)는 버려진다."""
+        """질의들 → Q [질의 수 × V]. 단어장에 없는 단어(상품 문서에 한 번도 안 나온 단어)는 버려진다.
+
+        칸 값 = 질의 안 횟수 (query_tf로 변환) × 리뷰 IDF (fit_query_idf를 불렀을 때만).
+        """
         q = self.vectorizer.transform(queries).tocsr()   # 칸 값 = 질의 안에서 그 단어가 나온 횟수
         if self.query_tf == "log":
             q.data = np.log1p(q.data)
         elif self.query_tf == "binary":
             q.data = np.ones_like(q.data)
+        if self.query_idf is not None:
+            q.data = q.data * self.query_idf[q.indices]   # 칸마다 그 단어의 리뷰 IDF를 곱한다
         return q
 
     def search(self, queries: list[str], k: int, batch_size: int = 250) -> tuple[np.ndarray, np.ndarray]:

@@ -2,8 +2,9 @@ import csv
 
 import numpy as np
 
-from scripts.hybrid import (EQUAL_PARAMS, alpha_variants, copy_problems, kaggle_settings, read_tune_table,
-                            train_item_share, write_kaggle)
+from scripts.hybrid import (EQUAL_PARAMS, alpha_variants, candidate_stats, copy_problems, kaggle_settings,
+                            read_tune_table, train_item_share, write_kaggle)
+from scripts.hybrid_tune import fuse_with
 
 SUBMIT = {"bm25": "bm25plus", "method": "rrf", "k": 30, "alpha": 0.7}
 
@@ -85,3 +86,20 @@ def test_copy_problems_catches_other_dense_wrong_copy_and_stale_runs():
     assert len(copy_problems(TABLE, "d", "bm25plus", CAND, {**TUNED_SUBMIT, "alpha": 0.5}, SCORES)) == 1    # 잘못 옮겨 적음
     assert len(copy_problems(TABLE, "d", "bm25plus", CAND, TUNED_SUBMIT,
                              {**SCORES, "SUBMIT_PARAMS": (0.60, 0.93)})) == 1                               # 순위표가 바뀜
+
+
+def test_candidate_stats_counts_answers_outside_the_negative_range():
+    rows = np.arange(36).reshape(3, 12)          # 질의 3개 × 후보 12개
+    gold = np.array([0, 22, 99])                 # 1등, 11등, 후보 밖
+    assert candidate_stats(rows, gold, neg_depth=11) == {"recall@10": 1 / 3, "recall@11": 2 / 3, "outside_top11": 1}
+
+
+def test_deeper_candidates_keep_the_same_top_100():
+    # 후보 깊이 100 → 300: 앞 100개는 그대로여야 재순위화 이전 결과(하이브리드 Kaggle 0.67489)와 이어진다
+    rng = np.random.default_rng(0)
+    n_items, depth = 600, 500
+    runs = {name: (np.stack([rng.permutation(n_items)[:depth] for _ in range(5)]),
+                   -np.sort(-rng.random((5, depth)), axis=1)) for name in ("bm25plus", "dense")}
+    params = {"bm25": "bm25plus", "method": "cc", "k": None, "alpha": 0.6}
+    deep = fuse_with(params, runs, "dense", 300, n_items)[0]
+    assert np.array_equal(deep[:, :100], fuse_with(params, runs, "dense", 100, n_items)[0])

@@ -1,10 +1,11 @@
-"""하이브리드 최종 합치기 (CPU, 스펙 7-2): 재순위화용 후보 100개 파일 + Kaggle 제출 파일.
+"""하이브리드 최종 합치기 (CPU, 스펙 7-2): 재순위화용 후보 파일 + Kaggle 제출 파일.
 
 실행: python -m scripts.hybrid [--debug]   (약 5분)
 먼저 옮겨 적은 상수를 outputs/metrics/hybrid_tune.csv와 대조해 검산하고, 어긋나면 파일을 쓰기 전에 멈춘다.
 아래 상수는 scripts.hybrid_tune의 ③ 리뷰 IDF 판단, ④ 최종 선택을 사람이 옮겨 적는다 (처음 값 = 교과서 RRF).
 결과:
-  outputs/candidates/hybrid_<dev|test>.npz   CANDIDATE_PARAMS로 질의마다 상위 100개 (rows, scores, query_ids)
+  outputs/candidates/hybrid_<dev|test|trainpart>.npz   CANDIDATE_PARAMS로 질의마다 상위 300개 (rows, scores, query_ids)
+                                             (trainpart = 재순위화 학습의 오답 후보, 재순위화 스펙 3절. 마지막에 쓴다)
   outputs/submissions/<이름>.csv              kaggle_settings()의 파일들 (모두 형식 검사)
                                              — 제출할 파일 = 이번 실행이 출력한 목록 (= hybrid.json의 kaggle; 폴더에 남은 예전 hybrid_alpha*.csv는 무시)
   outputs/metrics/hybrid.json                파일마다 설정, dev R@10·R@100, test 예측의 train 상품 비율
@@ -17,7 +18,8 @@ import numpy as np
 
 from scripts.dense_train import load_splits, save_json
 from scripts.hybrid_files import DENSE_RUN, candidate_path, run_path, tag
-from scripts.hybrid_tune import final_choice, fuse_with, keep_review_idf, params_of, review_idf_gain, score_setting
+from scripts.hybrid_tune import (EVAL_TOP, final_choice, fuse_with, keep_review_idf, params_of, review_idf_gain,
+                                 score_setting)
 from src.evaluate import gold_rows, recall_at_k_rows
 from src.retrieval import load_run, save_run
 from src.submission import validate_submission, write_submission
@@ -30,7 +32,8 @@ CANDIDATE_PARAMS = {"bm25": "bm25plus", "method": "cc", "k": None, "alpha": 0.6}
 SUBMIT_PARAMS = {"bm25": "bm25plus", "method": "cc", "k": None, "alpha": 0.6}     # ④ R@10 최고 0.6730 (R@100 0.9345) → "+하이브리드" 행
 # ↓ 고정
 EQUAL_PARAMS = {"bm25": "bm25", "method": "rrf", "k": 60, "alpha": 0.5}   # 교과서 RRF (ablation 비교용)
-CANDIDATE_DEPTH = 100
+CANDIDATE_DEPTH = 300   # 재순위화 깊이 K ∈ {100, 200, 300} + 학습 오답은 상위 200에서. 상위 100은 예전(깊이 100) 파일과 같다
+NEG_DEPTH = 200         # 재순위화 학습 오답 범위 (src.train_rerank.RerankConfig.neg_depth와 같은 값) → 후보 점검용
 ALPHA_STEPS = (-0.1, 0.1, 0.2)   # test에서는 full Dense가 train 상품을 봐서 더 강할 수 있다 → 큰 쪽을 더 본다
 
 
@@ -55,6 +58,17 @@ def train_item_share(rows: np.ndarray, is_train: np.ndarray) -> dict[str, float]
     """test 예측의 train 상품 비율 (test 정답은 약 49%가 train 상품): 상위 10개 중, 1등 중."""
     return {"train_share_top10": float(is_train[rows[:, :TOP_K]].mean()),
             "train_share_top1": float(is_train[rows[:, 0]].mean())}
+
+
+def candidate_stats(rows: np.ndarray, gold: np.ndarray, neg_depth: int = NEG_DEPTH) -> dict:
+    """후보 파일 점검: R@10, R@<neg_depth>, 정답이 상위 neg_depth 밖인 질의 수.
+
+    trainpart 후보는 Dense가 학습 때 본 질의라 정답이 위에 몰린다 (부풀림 정도 기록용).
+    정답이 범위 밖이어도 학습 그룹에는 정답을 직접 넣으므로 학습은 문제없다.
+    """
+    inside = (rows[:, :neg_depth] == gold[:, None]).any(axis=1)
+    return {"recall@10": recall_at_k_rows(rows, gold, 10), f"recall@{neg_depth}": float(inside.mean()),
+            f"outside_top{neg_depth}": int((~inside).sum())}
 
 
 def write_kaggle(name: str, rows: np.ndarray, test: list[dict], item_id_list: list[str]) -> Path:
@@ -128,6 +142,10 @@ def main() -> None:
     runs = {split: {name: load_run(require(run_path(tag(name, args.debug), split), hint),
                                    [q["query_id"] for q in qs]) for name in names}
             for split, qs in queries.items()}
+    # trainpart: 후보에 쓰는 두 순위표만 (make_runs --trainpart-only로도 만들 수 있다)
+    runs["trainpart"] = {name: load_run(require(run_path(tag(name, args.debug), "trainpart"), hint + " (또는 --trainpart-only)"),
+                                        [q["query_id"] for q in trainpart])
+                         for name in (DENSE_RUN, CANDIDATE_PARAMS["bm25"])}
     gold = gold_rows(dev, item_id_list)
     is_train = np.zeros(n_items, dtype=bool)
     is_train[gold_rows(trainpart + dev, item_id_list)] = True   # train 20,000건의 정답 상품
@@ -147,16 +165,24 @@ def main() -> None:
     if not problems:
         print("검산 통과: hybrid.py 상수 = hybrid_tune ③·④, dev 점수도 튜닝 표와 같음")
 
-    # 1) 후보 파일: 다음 단계(cross-encoder 재순위화, LTR)의 입력
-    for split, qs in queries.items():
+    # 1) 후보 파일: 다음 단계(cross-encoder 재순위화, LTR)의 입력. trainpart를 마지막에 쓴다
+    #    → hybrid_trainpart.npz가 있으면 dev·test도 깊이 300으로 다시 만들어진 것 (scripts/rerank_dev.sh가 준비 단계를 건너뛰는 기준)
+    candidates = {}
+    for split, qs in (*queries.items(), ("trainpart", trainpart)):
         rows, scores = fuse_with(CANDIDATE_PARAMS, runs[split], DENSE_RUN, CANDIDATE_DEPTH, n_items)
         save_run(candidate_path(split, args.debug), rows, scores, [q["query_id"] for q in qs])
-    print(f"후보 파일 저장: {candidate_path('dev', args.debug).parent} ({CANDIDATE_PARAMS})")
+        if split != "test":
+            candidates[split] = candidate_stats(rows, gold_rows(qs, item_id_list))
+    print(f"후보 파일 저장: {candidate_path('dev', args.debug).parent} (깊이 {CANDIDATE_DEPTH}, {CANDIDATE_PARAMS})")
+    for split, c in candidates.items():
+        note = " — Dense가 학습 때 본 질의라 부풀려짐" if split == "trainpart" else ""
+        print(f"  {split:9s} R@10 {c['recall@10']:.4f}, R@{NEG_DEPTH} {c[f'recall@{NEG_DEPTH}']:.4f}, "
+              f"정답이 상위 {NEG_DEPTH} 밖 {c[f'outside_top{NEG_DEPTH}']:,}건{note}")
 
     # 2) Kaggle 파일
     report = {}
     for name, params in settings.items():
-        dev_rows = top_rows(params, runs["dev"], CANDIDATE_DEPTH, n_items)
+        dev_rows = top_rows(params, runs["dev"], EVAL_TOP, n_items)
         test_rows = top_rows(params, runs["test"], TOP_K, n_items)
         path = write_kaggle(tag(name, args.debug), test_rows, test, item_id_list)
         r = report[name] = {"params": params, "file": str(path),
@@ -166,7 +192,8 @@ def main() -> None:
         print(f"  {path.name:28s} dev R@10 {r['dev_recall@10']:.4f}, R@100 {r['dev_recall@100']:.4f} | "
               f"test train 상품 비율: 상위10 {r['train_share_top10']:.3f}, 1등 {r['train_share_top1']:.3f}")
     save_json(OUTPUT_DIR / "metrics" / f"{tag('hybrid', args.debug)}.json",
-              {"dense_run": DENSE_RUN, "candidate_params": CANDIDATE_PARAMS, "kaggle": report})
+              {"dense_run": DENSE_RUN, "candidate_params": CANDIDATE_PARAMS, "candidate_depth": CANDIDATE_DEPTH,
+               "candidates": candidates, "kaggle": report})
 
 
 if __name__ == "__main__":

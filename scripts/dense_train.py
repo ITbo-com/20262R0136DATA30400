@@ -11,6 +11,7 @@
 """
 import argparse
 import json
+import os
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -75,7 +76,15 @@ def write_test_submission(q_embs, item_embs, test: list[dict], id_list: list[str
 
 def save_json(path: Path, obj: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+    # 기록 JSON은 러너가 "끝난 단계"로 보는 표시라, 쓰다 끊겨도 최종 경로에 깨진 파일이 남으면 안 된다:
+    # 임시 파일에 다 쓴 뒤 os.replace로 한 번에 바꾼다 (실패하면 임시 파일을 지우고 예외를 그대로 올림)
+    tmp = path.with_name(path.name + ".partial")
+    try:
+        tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def parse_args():

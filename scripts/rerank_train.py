@@ -56,6 +56,8 @@ def main() -> None:
     if epochs is None and args.data == "full":
         epochs = full_epochs(args.layout, args.debug)
     cfg = make_config(args.layout, args.debug, epochs)
+    if cfg.epochs < 1:
+        raise SystemExit(f"epochs는 1 이상: {cfg.epochs}")
     name = f"rerank_{args.layout}"
     print(f"[{name}] data={args.data}, epochs={cfg.epochs}, device={device}")
 
@@ -99,16 +101,24 @@ def main() -> None:
             model.save_pretrained(out_dir)
             tokenizer.save_pretrained(out_dir)
 
+    # 학습을 실제로 시작하면 예전 기록은 무효 (첫 epoch 끝에 모델을 덮어쓴다) → 완료 표시·점수 파일을 먼저 지운다.
+    # 중간에 죽어도 '끝난 단계'로 착각하지 않게 (rerank_dev.sh는 기록 JSON이 있으면 건너뛴다)
+    train_metrics_path(args.layout, args.data, args.debug).unlink(missing_ok=True)
+    if args.data == "trainpart":
+        score_path(args.layout, "trainpart", "dev", args.debug).unlink(missing_ok=True)
     train_start = time.time()
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
     result = train(model, tokenize_reviews(tokenizer, train_q), gold, cand_rows, items, special, cfg,
                    device, pad, on_epoch_end)
-    train_gpu_gb = round(torch.cuda.max_memory_allocated() / 1e9, 1) if device == "cuda" else None   # 학습 중 GPU 최대 메모리 (L4 24GB에 들어가는지)
-    out = {"run": name, "layout": args.layout, "data": args.data, "n_train": len(train_q), "n_dev": len(dev),
+    # 학습 중 GPU 최대 메모리 (L4 24GB에 들어가는지). 실제로 들어가야 하는 값은 '예약' 쪽. epoch 끝 dev 채점 구간도 포함
+    train_gpu_gb = round(torch.cuda.max_memory_allocated() / 1e9, 1) if device == "cuda" else None
+    train_gpu_reserved_gb = round(torch.cuda.max_memory_reserved() / 1e9, 1) if device == "cuda" else None
+    out = {"run": name, "layout": args.layout, "data": args.data, "n_train": len(train_q), "n_dev": len(dev) if args.data == "trainpart" else 0,   # full은 dev도 학습에 씀
+           
            "config": asdict(cfg), "epoch_losses": result["epoch_losses"],
            "train_minutes": round((time.time() - train_start - scoring["seconds"]) / 60, 1),   # 순수 학습 (dev 채점 제외)
-           "train_max_gpu_gb": train_gpu_gb,
+           "train_max_gpu_gb": train_gpu_gb, "train_max_gpu_reserved_gb": train_gpu_reserved_gb,
            "candidates": candidate_stats(cand_rows, gold, cfg.neg_depth)}
 
     if args.data == "trainpart":
@@ -139,7 +149,7 @@ def main() -> None:
     out["minutes"] = round((time.time() - start) / 60, 1)
     metrics_path = train_metrics_path(args.layout, args.data, args.debug)
     save_json(metrics_path, out)
-    gpu_note = f", 학습 GPU 최대 {train_gpu_gb}GB" if train_gpu_gb is not None else ""
+    gpu_note = f", 학습 GPU 최대 {train_gpu_gb}GB (예약 {train_gpu_reserved_gb}GB)" if train_gpu_gb is not None else ""
     print(f"[{name}] 기록 저장: {metrics_path} ({out['minutes']}분{gpu_note})")
 
 

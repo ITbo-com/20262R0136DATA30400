@@ -66,7 +66,7 @@ def submission_name(layout: str, model_data: str, fused: bool, debug: bool) -> s
     """Kaggle 파일 이름. 예: rerank_joint (trainpart 모델, α = 1), rerank_single_full_fused (full 모델, 고른 α)"""
     if model_data not in ("trainpart", "full"):
         raise ValueError(f"data는 trainpart|full: {model_data!r}")
-    name =f"rerank_{layout}" + ("_full" if model_data == "full" else "") + ("_fused" if fused else "")
+    name = f"rerank_{layout}" + ("_full" if model_data == "full" else "") + ("_fused" if fused else "")
     return tag(name, debug)
 
 

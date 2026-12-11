@@ -39,3 +39,12 @@ def test_write_kaggle_writes_validated_top10(tmp_path, monkeypatch):
     assert path == tmp_path / "submissions" / "toy.csv"
     assert lines[1].split(",")[:3] == ["TE0", "I00", "I01"]
     assert lines[2].split(",")[-1] == "I02"                            # 11등부터는 버린다
+
+
+def test_kaggle_settings_skips_settings_that_repeat_another_file():
+    # 후보 설정 = SUBMIT의 α + 0.2 → 그 α 변형 파일은 hybrid_cand와 같으므로 만들지 않는다
+    settings = kaggle_settings("bm25plus", {**SUBMIT, "alpha": 0.9}, SUBMIT)
+    assert "hybrid_cand" in settings and "hybrid_alpha0.9" not in settings
+    # SUBMIT α = 0.1 → α 0.0 변형 = 강화 BM25 단독 파일과 같다
+    low = {**SUBMIT, "alpha": 0.1}
+    assert "hybrid_alpha0.0" not in kaggle_settings("bm25plus", low, low)

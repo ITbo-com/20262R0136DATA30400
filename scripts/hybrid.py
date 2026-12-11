@@ -5,6 +5,7 @@
 결과:
   outputs/candidates/hybrid_<dev|test>.npz   CANDIDATE_PARAMS로 질의마다 상위 100개 (rows, scores, query_ids)
   outputs/submissions/<이름>.csv              kaggle_settings()의 파일들 (모두 형식 검사)
+                                             — 제출할 파일 = 이번 실행이 출력한 목록 (= hybrid.json의 kaggle; 폴더에 남은 예전 hybrid_alpha*.csv는 무시)
   outputs/metrics/hybrid.json                파일마다 설정, dev R@10·R@100, test 예측의 train 상품 비율
 """
 import argparse
@@ -36,12 +37,13 @@ def alpha_variants(alpha: float) -> list[float]:
 
 
 def kaggle_settings(strong: str, candidate: dict, submit: dict) -> dict[str, dict | None]:
-    """제출 파일 이름 → 합치기 설정 (None = 강화 BM25 단독)."""
+    """제출 파일 이름 → 합치기 설정 (None = 강화 BM25 단독). 결과가 같은 설정은 한 번만 (Kaggle 제출·보고서 줄 중복 방지)."""
     settings = {strong: None, "hybrid_equal": EQUAL_PARAMS, "hybrid": submit}
-    if candidate != submit:
-        settings["hybrid_cand"] = candidate
-    for a in alpha_variants(submit["alpha"]):
-        settings[f"hybrid_alpha{a}"] = {**submit, "alpha": a}
+    extra = [("hybrid_cand", candidate)] + [(f"hybrid_alpha{a}", {**submit, "alpha": a}) for a in alpha_variants(submit["alpha"])]
+    for name, params in extra:
+        same_as_strong = params["alpha"] == 0 and params["bm25"] == strong   # α = 0 → 강화 BM25 단독 파일과 같음
+        if params not in settings.values() and not same_as_strong:
+            settings[name] = params
     return settings
 
 
@@ -78,6 +80,9 @@ def main() -> None:
     n_items = len(catalog)
     queries = {"dev": dev, "test": test}
     settings = kaggle_settings(STRONG_BM25, CANDIDATE_PARAMS, SUBMIT_PARAMS)
+    for label, params in (("CANDIDATE_PARAMS", CANDIDATE_PARAMS), ("SUBMIT_PARAMS", SUBMIT_PARAMS)):
+        if params["alpha"] in (0.0, 1.0):
+            print(f"주의: {label}는 α = {params['alpha']} → 단독 검색기 (하이브리드 아님)")
     names = {DENSE_RUN, STRONG_BM25, *(s["bm25"] for s in settings.values() if s is not None)}
     hint = "python -m scripts.make_runs" + (" --debug" if args.debug else "")
     runs = {split: {name: load_run(require(run_path(tag(name, args.debug), split), hint),

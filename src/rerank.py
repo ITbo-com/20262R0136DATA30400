@@ -224,6 +224,8 @@ def load_scores(path: Path, expected_query_ids: list[str],
         if f["query_ids"].tolist() != list(expected_query_ids):
             raise ValueError(f"{path}: query_ids 순서가 기대와 다름")
         rows = f["rows"]
+        if candidate_rows.shape[0] != rows.shape[0]:
+            raise ValueError(f"{path}: 질의 수 {rows.shape[0]} ≠ 후보 파일 {candidate_rows.shape[0]}")
         k = rows.shape[1]
         if candidate_rows.shape[1] < k or not np.array_equal(rows, candidate_rows[:, :k]):
             raise ValueError(f"{path}: 채점한 후보가 지금 후보 파일의 상위 {k}개와 다름 → 다시 채점")

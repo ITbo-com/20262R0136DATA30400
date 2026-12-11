@@ -1,4 +1,6 @@
 """검색 공통 부품 (BM25, Dense가 함께 씀)."""
+import os
+
 import numpy as np
 from pathlib import Path
 
@@ -31,7 +33,15 @@ def top_k(scores: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray]:
 def _save_npz(path: Path, **arrays) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(path, **arrays)
+    # 임시 파일에 다 쓴 뒤 os.replace로 한 번에 바꾼다: 저장이 중간에 끊겨도 최종 경로에는 파일이 생기지 않아
+    # "파일이 있으면 끝난 단계" 검사가 깨진 파일을 완료로 착각하지 않는다. (.npz 접미사 유지: savez가 덧붙이지 않게)
+    tmp = path.with_name(path.stem + ".partial.npz")
+    try:
+        np.savez(tmp, **arrays)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _load_npz(path: Path, id_key: str, expected_ids: list[str], keys: tuple[str, ...]) -> list[np.ndarray]:

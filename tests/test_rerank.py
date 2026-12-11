@@ -237,12 +237,15 @@ def test_score_file_round_trip_and_mismatch_checks(tmp_path):
     save_scores(path, cand[:, :2], np.ones((2, 2)), ["q1", "q2"], np.zeros((2, 2, 5)))
     scores, per_review = load_scores(path, ["q1", "q2"], cand)
     assert scores.shape == (2, 2) and per_review.shape == (2, 2, 5)
+    assert scores.dtype == np.float32 and np.array_equal(scores, np.ones((2, 2)))
     with pytest.raises(ValueError):
         load_scores(path, ["q2", "q1"], cand)              # 질의 순서가 다름
     with pytest.raises(ValueError):
         load_scores(path, ["q1", "q2"], cand[:, ::-1])     # 후보 파일이 바뀜
     with pytest.raises(ValueError):
         load_scores(path, ["q1", "q2"], cand[:, :1])       # 후보 파일이 채점한 깊이보다 얕음
+    with pytest.raises(ValueError):
+        load_scores(path, ["q1", "q2"], cand[:1])          # 후보 파일의 질의 수가 다름
 
 
 def test_joint_score_file_has_no_review_scores(tmp_path):

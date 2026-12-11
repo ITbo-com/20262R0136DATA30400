@@ -1,7 +1,9 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 
-from src.retrieval import load_embeddings, load_run, save_embeddings, save_run, top_k
+from src.retrieval import _save_npz, load_embeddings, load_run, save_embeddings, save_run, top_k
 
 
 def test_top_k_returns_highest_scores_in_descending_order():
@@ -80,3 +82,20 @@ def test_save_embeddings_rejects_misaligned_ids(tmp_path):
     with pytest.raises(ValueError):
         save_embeddings(tmp_path / "e.npz", np.zeros((3, 2)), ["I1", "I2"])
 
+
+
+def test_save_npz_is_atomic(tmp_path, monkeypatch):
+    path = tmp_path / "x.npz"
+    _save_npz(path, a=np.zeros(2))
+    _save_npz(path, a=np.ones(2))                          # 기존 파일 덮어쓰기
+    assert np.load(path)["a"].tolist() == [1.0, 1.0]
+    path.unlink()
+
+    def broken_savez(target, **arrays):                    # 쓰다가 끊긴 상황
+        Path(target).write_bytes(b"partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr("src.retrieval.np.savez", broken_savez)
+    with pytest.raises(OSError):
+        _save_npz(path, a=np.zeros(2))
+    assert not path.exists() and list(tmp_path.glob("*.partial.npz")) == []

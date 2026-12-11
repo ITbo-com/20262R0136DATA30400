@@ -26,3 +26,11 @@ def set_seed(seed: int = SEED) -> None:
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
+
+
+def require(path: Path, how: str) -> Path:
+    """필요한 파일·폴더가 없으면 무엇을 먼저 실행할지 알려 주고 멈춘다 (exit 1)."""
+    path = Path(path)
+    if not path.exists():
+        raise SystemExit(f"필요한 파일이 없음: {path}\n먼저 실행: {how}")
+    return path

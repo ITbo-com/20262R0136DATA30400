@@ -4,11 +4,14 @@
   joint  (합쳐 읽기)   [CLS] r1 | r2 | r3 | r4 | r5 [SEP] 상품 [SEP]   → 질의-상품 한 쌍에 입력 1개
   single (리뷰 하나씩) [CLS] r_i [SEP] 상품 [SEP] × 리뷰 5개            → 점수 = 5개 logit의 평균
 """
+from pathlib import Path
+
 import numpy as np
 import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from src.dense import autocast, pack_query, pad_batch
+from src.retrieval import _save_npz
 from src.text import item_text
 
 LAYOUTS = ("joint", "single")
@@ -194,3 +197,34 @@ def fuse_rerank(rows: np.ndarray, hybrid_scores: np.ndarray, ce_scores: np.ndarr
     fused = (1 - alpha) * minmax_rows(hybrid_scores) + alpha * minmax_rows(ce_scores)
     order = np.argsort(-fused, axis=1, kind="stable")
     return np.take_along_axis(rows, order, axis=1)
+
+
+def save_scores(path: Path, rows: np.ndarray, scores: np.ndarray, query_ids: list[str],
+                review_scores: np.ndarray | None = None) -> None:
+    """점수 파일: rows = 채점한 후보 행 번호 (하이브리드 순서), scores [Q × K], (single) review_scores [Q × K × 5], query_ids."""
+    if rows.shape != scores.shape or rows.shape[0] != len(query_ids):
+        raise ValueError(f"rows {rows.shape}, scores {scores.shape}, query_ids {len(query_ids)}개: 모양이 맞지 않음")
+    if review_scores is not None and review_scores.shape[:2] != rows.shape:
+        raise ValueError(f"review_scores {review_scores.shape}의 앞 두 칸이 rows {rows.shape}와 다름")
+    arrays = {"rows": rows.astype(np.int32), "scores": scores.astype(np.float32),
+              "query_ids": np.asarray(query_ids, dtype=str)}
+    if review_scores is not None:
+        arrays["review_scores"] = review_scores.astype(np.float32)
+    _save_npz(path, **arrays)
+
+
+def load_scores(path: Path, expected_query_ids: list[str],
+                candidate_rows: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+    """점수 파일 → (scores, review_scores 또는 None).
+
+    query_ids 순서가 다르거나, 채점한 rows가 지금 후보 파일의 상위 K와 다르면 ValueError
+    (다른 후보로 만든 점수를 섞는 실수를 막는다).
+    """
+    with np.load(path) as f:
+        if f["query_ids"].tolist() != list(expected_query_ids):
+            raise ValueError(f"{path}: query_ids 순서가 기대와 다름")
+        rows = f["rows"]
+        k = rows.shape[1]
+        if candidate_rows.shape[1] < k or not np.array_equal(rows, candidate_rows[:, :k]):
+            raise ValueError(f"{path}: 채점한 후보가 지금 후보 파일의 상위 {k}개와 다름 → 다시 채점")
+        return f["scores"], (f["review_scores"] if "review_scores" in f.files else None)

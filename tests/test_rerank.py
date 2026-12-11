@@ -3,8 +3,8 @@ import pytest
 import torch
 from transformers import BertConfig, BertForSequenceClassification
 
-from src.rerank import (fuse_rerank, item_tokens, joint_input, minmax_rows, pad_pairs, pair_inputs, pair_logits,
-                        score, score_candidates, single_inputs, split_budget)
+from src.rerank import (fuse_rerank, item_tokens, joint_input, load_scores, minmax_rows, pad_pairs, pair_inputs,
+                        pair_logits, save_scores, score, score_candidates, single_inputs, split_budget)
 from tests.test_dense import StubTokenizer
 
 SPECIAL = (1, 2, 3)   # [CLS], [SEP], 리뷰 구분자 "|"
@@ -184,7 +184,6 @@ def test_pair_logits_stays_float32_under_bf16_autocast(monkeypatch):
     with torch.no_grad():
         want = model(input_ids=ids, token_type_ids=types, attention_mask=mask).logits[:, 0]
         got = pair_logits(model, ids, types, mask)
-    print("bf16 max diff", (got - want).abs().max().item())
     assert got.dtype == torch.float32 and torch.allclose(got, want, atol=0.05)
 
 
@@ -228,3 +227,32 @@ def test_fuse_rerank_mixes_minmax_scores():
     hyb2 = np.vstack([HYB, [[0.4, 0.3, 0.2, 0.0]]])
     ce2 = np.vstack([CE, [[0.0, 4.0, 2.0, 1.0]]])
     assert fuse_rerank(rows2, hyb2, ce2, 0.5).tolist() == [[11, 10, 12, 13], [21, 20, 22, 23]]
+
+
+# ---------- 점수 파일 ----------
+
+def test_score_file_round_trip_and_mismatch_checks(tmp_path):
+    cand = np.array([[5, 6, 7], [8, 9, 4]])
+    path = tmp_path / "rerank_single_trainpart_dev.npz"
+    save_scores(path, cand[:, :2], np.ones((2, 2)), ["q1", "q2"], np.zeros((2, 2, 5)))
+    scores, per_review = load_scores(path, ["q1", "q2"], cand)
+    assert scores.shape == (2, 2) and per_review.shape == (2, 2, 5)
+    with pytest.raises(ValueError):
+        load_scores(path, ["q2", "q1"], cand)              # 질의 순서가 다름
+    with pytest.raises(ValueError):
+        load_scores(path, ["q1", "q2"], cand[:, ::-1])     # 후보 파일이 바뀜
+    with pytest.raises(ValueError):
+        load_scores(path, ["q1", "q2"], cand[:, :1])       # 후보 파일이 채점한 깊이보다 얕음
+
+
+def test_joint_score_file_has_no_review_scores(tmp_path):
+    path = tmp_path / "rerank_joint_trainpart_dev.npz"
+    save_scores(path, np.array([[1, 2]]), np.array([[0.5, 0.1]]), ["q1"])
+    assert load_scores(path, ["q1"], np.array([[1, 2, 3]]))[1] is None
+
+
+def test_save_scores_rejects_mismatched_shapes(tmp_path):
+    with pytest.raises(ValueError):
+        save_scores(tmp_path / "x.npz", np.zeros((2, 3)), np.zeros((2, 2)), ["a", "b"])
+    with pytest.raises(ValueError):
+        save_scores(tmp_path / "x.npz", np.zeros((2, 2)), np.zeros((2, 2)), ["a", "b"], np.zeros((2, 3, 5)))

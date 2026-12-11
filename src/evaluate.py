@@ -1,4 +1,6 @@
 """과제 공식 지표 Recall@k."""
+import numpy as np
+
 from src.utils import TOP_K
 
 
@@ -12,3 +14,19 @@ def recall_at_k(predictions: dict[str, list[str]], gold: dict[str, str], k: int 
         raise KeyError(f"예측이 없는 query {len(missing)}개 (예: {missing[:3]})")
     hits = sum(gold[qid] in predictions[qid][:k] for qid in gold)
     return hits / len(gold)
+
+
+def gold_rows(queries: list[dict], item_id_list: list[str]) -> np.ndarray:
+    """질의마다 정답 상품의 catalog 행 번호 [질의 수] (item_id_list = catalog 순서)."""
+    row_of = {iid: i for i, iid in enumerate(item_id_list)}
+    return np.array([row_of[q["item_id"]] for q in queries])
+
+
+def recall_at_k_rows(rows: np.ndarray, gold: np.ndarray, k: int = TOP_K) -> float:
+    """행 번호로 바로 계산하는 Recall@k (item_id로 바꾸지 않아 빠르다).
+
+    rows: [질의 수 × 깊이] 질의마다 1등부터의 catalog 행 번호, gold: [질의 수] 정답 행 번호.
+    """
+    if not 1 <= k <= rows.shape[1]:
+        raise ValueError(f"k는 1 이상 순위표 깊이({rows.shape[1]}) 이하여야 함: {k}")
+    return float((rows[:, :k] == gold[:, None]).any(axis=1).mean())

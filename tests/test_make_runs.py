@@ -2,8 +2,9 @@ import numpy as np
 import pytest
 
 from scripts.hybrid_files import candidate_path, embedding_path, run_path, tag
-from scripts.make_runs import fit_bm25, idf_reviews, write_dense_runs
+from scripts.make_runs import BM25_VARIANTS, fit_bm25, idf_reviews, write_bm25_runs, write_dense_runs
 from src.retrieval import load_run, save_embeddings
+from src.text import query_text
 
 
 def test_file_names_follow_one_rule(tmp_path, monkeypatch):
@@ -30,6 +31,25 @@ def test_fit_bm25_uses_title_repeat():
     rows, title3 = fit_bm25({"title_repeat": 3, "k1": 3.0, "b": 1.0}, catalog).search(["red"], k=2)
     assert plain[0, 0] == pytest.approx(plain[0, 1])
     assert rows[0].tolist() == [0, 1] and title3[0, 0] > title3[0, 1]
+
+
+def review_query(qid: str, text: str) -> dict:
+    return {"query_id": qid, "item_id": "A", "reviews": [{"text": text}]}
+
+
+def test_write_bm25_runs_counts_review_idf_without_the_searched_queries(tmp_path, monkeypatch):
+    # bm25plus: dev 순위표는 trainpart 리뷰로만, test 순위표는 train 전부(trainpart + dev)로 센 리뷰 IDF를 써야 한다
+    monkeypatch.setattr("scripts.hybrid_files.OUTPUT_DIR", tmp_path)
+    catalog = [{"item_id": "A", "title": "red mug"}, {"item_id": "B", "title": "blue mug"},
+               {"item_id": "C", "title": "red blue cup"}]
+    trainpart, dev, test = [review_query("T1", "red mug")], [review_query("D1", "blue cup")], [review_query("E1", "red blue")]
+    write_bm25_runs("bm25plus", catalog, trainpart, dev, test, depth=3, debug=True)
+    for split, queries, idf_from in (("dev", dev, trainpart), ("test", test, trainpart + dev)):
+        expected = fit_bm25(BM25_VARIANTS["bm25plus"], catalog).fit_query_idf([query_text(q) for q in idf_from])
+        want_rows, want_scores = expected.search([query_text(q) for q in queries], k=3)
+        rows, scores = load_run(run_path("bm25plus_debug", split), [q["query_id"] for q in queries])   # debug → _debug 이름
+        assert rows.tolist() == want_rows.tolist()
+        assert np.allclose(scores, want_scores)
 
 
 def test_write_dense_runs_pairs_each_split_with_its_own_model(tmp_path, monkeypatch):

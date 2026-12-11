@@ -24,9 +24,10 @@ from src.submission import validate_submission, write_submission
 from src.utils import OUTPUT_DIR, SEED, TOP_K, require, set_seed
 
 # ↓ hybrid_tune 결과를 옮겨 적는다
+# 12/11 SageMaker hybrid_tune (Dense dense_listwise_384): ③ 리뷰 IDF R@10 +0.0135, R@100 +0.0050 → 유지
 STRONG_BM25 = "bm25plus"                                                        # ③ 제외면 "bm25_title3"
-CANDIDATE_PARAMS = {"bm25": "bm25plus", "method": "rrf", "k": 60, "alpha": 0.5}   # ④ R@100 최고 → 후보 파일
-SUBMIT_PARAMS = {"bm25": "bm25plus", "method": "rrf", "k": 60, "alpha": 0.5}      # ④ R@10 최고 → "+하이브리드" 행
+CANDIDATE_PARAMS = {"bm25": "bm25plus", "method": "cc", "k": None, "alpha": 0.6}  # ④ R@100 최고 0.9345 (R@10 0.6730) → 후보 파일
+SUBMIT_PARAMS = {"bm25": "bm25plus", "method": "cc", "k": None, "alpha": 0.6}     # ④ R@10 최고 0.6730 (R@100 0.9345) → "+하이브리드" 행
 # ↓ 고정
 EQUAL_PARAMS = {"bm25": "bm25", "method": "rrf", "k": 60, "alpha": 0.5}   # 교과서 RRF (ablation 비교용)
 CANDIDATE_DEPTH = 100

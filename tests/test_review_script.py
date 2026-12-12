@@ -2,7 +2,7 @@ import numpy as np
 
 from scripts.hybrid_files import run_path
 from scripts.make_runs import BM25_VARIANTS, fit_bm25
-from scripts.review import write_review_run
+from scripts.review import write_review_run, write_vote_run
 from src.retrieval import load_run
 from src.text import query_text
 
@@ -25,3 +25,16 @@ def test_write_review_run_attaches_every_train_review(tmp_path, monkeypatch):
     want = fit_bm25(BM25_VARIANTS["bm25plus"], catalog, docs).fit_query_idf(docs[1]).search(["wobble", "spill"], k=3)
     saved = load_run(run_path("bm25plus_reviews_debug", "test"), ["E1", "E2"])
     assert (saved[0] == want[0]).all() and np.allclose(saved[1], want[1])
+
+
+def test_write_vote_run_searches_only_train_reviews_and_returns_catalog_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr("scripts.hybrid_files.OUTPUT_DIR", tmp_path)
+    catalog = [{"item_id": "A", "title": "wobble wobble"}, {"item_id": "B", "title": "blue mug"},
+               {"item_id": "C", "title": "green cup"}]
+    train = [query("T", "C", "spill"), query("D", "B", "wobble")]
+    test = [{"query_id": "E1", "reviews": [{"text": "wobble"}]}, {"query_id": "E2", "reviews": [{"text": "spill"}]}]
+    rows, scores = write_vote_run(catalog, train, test, debug=True)
+    # 상품 설명은 보지 않는다: 설명에 wobble이 있는 A(행 0)는 예전 리뷰가 없으므로 나오지 않는다
+    assert rows.tolist() == [[1, 2], [2, 1]] and (scores[:, 0] > scores[:, 1]).all()
+    saved = load_run(run_path("reviews_only_debug", "test"), ["E1", "E2"])
+    assert (saved[0] == rows).all() and np.allclose(saved[1], scores)

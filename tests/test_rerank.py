@@ -3,8 +3,8 @@ import pytest
 import torch
 from transformers import BertConfig, BertForSequenceClassification
 
-from src.rerank import (fuse_rerank, item_tokens, joint_input, load_scores, minmax_rows, pad_pairs, pair_inputs,
-                        pair_logits, save_scores, score, score_candidates, single_inputs, split_budget)
+from src.rerank import (fuse_rerank, fuse_rerank_run, item_tokens, joint_input, load_scores, minmax_rows, pad_pairs,
+                        pair_inputs, pair_logits, save_scores, score, score_candidates, single_inputs, split_budget)
 from tests.test_dense import StubTokenizer
 
 SPECIAL = (1, 2, 3)   # [CLS], [SEP], 리뷰 구분자 "|"
@@ -227,6 +227,12 @@ def test_fuse_rerank_mixes_minmax_scores():
     hyb2 = np.vstack([HYB, [[0.4, 0.3, 0.2, 0.0]]])
     ce2 = np.vstack([CE, [[0.0, 4.0, 2.0, 1.0]]])
     assert fuse_rerank(rows2, hyb2, ce2, 0.5).tolist() == [[11, 10, 12, 13], [21, 20, 22, 23]]
+
+
+def test_fuse_rerank_run_also_returns_the_fused_scores():
+    rows, scores = fuse_rerank_run(ROWS, HYB, CE, 0.5)
+    assert rows.tolist() == [[11, 10, 12, 13]]
+    assert scores == pytest.approx(np.array([[0.9375, 0.8, 0.75, 0.0]]))   # 일대일 보정이 이 점수를 쓴다
 
 
 # ---------- 점수 파일 ----------

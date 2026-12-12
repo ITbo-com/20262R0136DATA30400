@@ -184,8 +184,10 @@ def minmax_rows(scores: np.ndarray) -> np.ndarray:
     return np.divide(s - low, span, out=np.zeros_like(s), where=span > 0)
 
 
-def fuse_rerank(rows: np.ndarray, hybrid_scores: np.ndarray, ce_scores: np.ndarray, alpha: float) -> np.ndarray:
-    """후보 [Q × K]를 점수 = (1 − α) × 하이브리드 + α × cross-encoder (각각 질의마다 min-max) 내림차순으로 다시 줄 세운 행 번호.
+def fuse_rerank_run(rows: np.ndarray, hybrid_scores: np.ndarray, ce_scores: np.ndarray,
+                    alpha: float) -> tuple[np.ndarray, np.ndarray]:
+    """후보 [Q × K]를 점수 = (1 − α) × 하이브리드 + α × cross-encoder (각각 질의마다 min-max) 내림차순으로 다시 줄 세운
+    순위표 (행 번호, 합친 점수).
 
     α = 1 → cross-encoder만, α = 0 → 하이브리드 순서 그대로. 동점이면 하이브리드 순위가 높은 쪽이 앞
     (후보는 이미 하이브리드 순서이므로 stable 정렬이 그 순서를 지킨다).
@@ -196,7 +198,12 @@ def fuse_rerank(rows: np.ndarray, hybrid_scores: np.ndarray, ce_scores: np.ndarr
         raise ValueError(f"모양이 다름: rows {rows.shape}, hybrid {hybrid_scores.shape}, ce {ce_scores.shape}")
     fused = (1 - alpha) * minmax_rows(hybrid_scores) + alpha * minmax_rows(ce_scores)
     order = np.argsort(-fused, axis=1, kind="stable")
-    return np.take_along_axis(rows, order, axis=1)
+    return np.take_along_axis(rows, order, axis=1), np.take_along_axis(fused, order, axis=1)
+
+
+def fuse_rerank(rows: np.ndarray, hybrid_scores: np.ndarray, ce_scores: np.ndarray, alpha: float) -> np.ndarray:
+    """fuse_rerank_run의 행 번호만."""
+    return fuse_rerank_run(rows, hybrid_scores, ce_scores, alpha)[0]
 
 
 def save_scores(path: Path, rows: np.ndarray, scores: np.ndarray, query_ids: list[str],

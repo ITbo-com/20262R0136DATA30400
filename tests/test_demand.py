@@ -74,3 +74,16 @@ def test_apply_demand_rejects_bad_input(rows, scores, strength):
 def test_item_demand_rejects_unsorted_scores():
     with pytest.raises(ValueError):
         item_demand([(ROWS, SCORES[:, ::-1])], n_items=3)
+
+
+def test_apply_demand_without_bonus_equals_zero_bonus():
+    demand = item_demand([(ROWS, SCORES)], n_items=3)
+    plain = apply_demand(ROWS, SCORES, demand, strength=0.07)
+    zero = apply_demand(ROWS, SCORES, demand, strength=0.07, bonus=np.zeros((3, 3)))
+    assert (plain[0] == zero[0]).all() and (plain[1] == zero[1]).all()
+
+
+@pytest.mark.parametrize("bonus", [np.zeros((3, 2)), np.full((3, 3), np.nan)])   # 모양이 다름, 깨진 점수
+def test_apply_demand_rejects_a_bad_bonus(bonus):
+    with pytest.raises(ValueError):
+        apply_demand(ROWS, SCORES, np.ones(3), strength=0.07, bonus=bonus)

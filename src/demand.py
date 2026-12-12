@@ -42,11 +42,19 @@ def item_demand(runs: list[Run], n_items: int, temperature: float = TEMPERATURE,
     return demand
 
 
-def apply_demand(rows: np.ndarray, scores: np.ndarray, demand: np.ndarray, strength: float, depth: int = DEPTH) -> Run:
-    """순위표의 상위 depth개를 새 점수로 다시 줄 세운 순위표. 동점이면 원래 순위가 높은 쪽이 앞 (strength 0 = 원래 순서)."""
+def apply_demand(rows: np.ndarray, scores: np.ndarray, demand: np.ndarray, strength: float, depth: int = DEPTH,
+                 bonus: np.ndarray | None = None) -> Run:
+    """순위표의 상위 depth개를 새 점수로 다시 줄 세운 순위표. 동점이면 원래 순위가 높은 쪽이 앞 (strength 0 = 원래 순서).
+
+    bonus: 0~1로 맞춘 점수에 더할 값 (src.review_doc의 오른 점수 × 세기). 자른 뒤의 rows와 같은 모양·순서.
+    """
     if strength < 0:
         raise ValueError(f"strength는 0 이상: {strength}")
     rows, scaled = _top_minmax(rows, scores, depth)
+    if bonus is not None:
+        if bonus.shape != rows.shape or not np.isfinite(bonus).all():
+            raise ValueError(f"bonus {bonus.shape}: 상위 {depth}개로 자른 rows {rows.shape}와 같은 모양이고 NaN이 없어야 함")
+        scaled = scaled + bonus
     corrected = scaled - strength * np.log(np.maximum(demand[rows], FLOOR))
     order = np.argsort(-corrected, axis=1, kind="stable")
     return np.take_along_axis(rows, order, axis=1), np.take_along_axis(corrected, order, axis=1)

@@ -1,0 +1,33 @@
+{
+  "base": "rerank",
+  "source": {
+    "layout": "single",
+    "K": 100,
+    "alpha": 0.6,
+    "recall@10": 0.7115
+  },
+  "strength": 0.05,
+  "plateau": [
+    0.02,
+    0.08
+  ],
+  "best_strength": 0.04,
+  "recall@10_before": 0.7115,
+  "recall@10": 0.7195,
+  "gain": 0.008000000000000007,
+  "gain_se": 0.004844378185071846,
+  "gained": 55,
+  "lost": 39,
+  "split_half": {
+    "mean": 0.0065100000000000045,
+    "low5": -4.999999999999898e-05
+  },
+  "adopt_on_dev": true,
+  "demand": {
+    "bm25": "bm25plus",
+    "queries": 20000,
+    "temperature": 0.15,
+    "depth": 100,
+    "floor": 0.001
+  }
+}

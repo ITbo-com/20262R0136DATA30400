@@ -1,0 +1,33 @@
+{
+  "hybrid_recall@10": 0.673,
+  "winner": "single",
+  "layouts": {
+    "joint": {
+      "K": 200,
+      "alpha": 0.5,
+      "recall@10": 0.696,
+      "recall@10_alpha1": 0.645,
+      "best_epoch": 2
+    },
+    "single": {
+      "K": 100,
+      "alpha": 0.6,
+      "recall@10": 0.7115,
+      "recall@10_alpha1": 0.688,
+      "best_epoch": 2
+    }
+  },
+  "best_gap_single_minus_joint": 0.015000000000000013,
+  "run2_estimate": {
+    "hours": {
+      "winner_test_trainpart": 1.71,
+      "winner_full_train": 3.72,
+      "winner_test_full": 1.71,
+      "loser_test_trainpart": 0.88
+    },
+    "total_hours": 8.01,
+    "total_krw": 17016,
+    "skip_loser_hours": 7.13,
+    "skip_loser_krw": 15153
+  }
+}

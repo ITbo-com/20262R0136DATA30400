@@ -107,8 +107,8 @@ def main() -> None:
     print(f"[{name}] data={args.data}, device={device}")
 
     tokenizer, model = load_model(MODEL_NAME, device)
-    if device == "cuda":
-        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    # 중간 결과를 버렸다가 역전파 때 다시 계산해 메모리를 아낀다. CPU(--debug)에서도 켠다: 끄면 배치 8에서도 5GB 넘게 써서 노트북에서 죽었다
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     catalog, trainpart, dev, test = load_splits(args.debug)
     train_q = trainpart if args.data == "trainpart" else trainpart + dev
     id_list = [it["item_id"] for it in catalog]           # 행 번호 순서 = catalog 순서

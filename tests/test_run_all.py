@@ -43,8 +43,9 @@ def test_run_all_uses_the_file_names_the_python_code_writes(debug):
         (train_metrics_path("single", "full", debug).stem, model_dir("single", "full", debug).name)]
     for path in (choice_path(debug), strength_path("rerank", debug)):
         assert f'"outputs/metrics/{path.name}"' in text
-    review = output_name("rerank", "full", {"layout": "single"}, debug, suffix="review")
-    assert f'"outputs/submissions/{review}.csv"' in text
+    votes = output_name("rerank", "full", {"layout": "single"}, debug, suffix="votes")
+    assert f'"outputs/submissions/{votes}.csv"' in text
+    assert "scripts.review --votes --base rerank --model full" in text   # 이 옵션이 있어야 _votes 파일이 생긴다
     assert f'"outputs/{STUDENT_ID}_final{"_debug" if debug else ""}.csv"' in text
 
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 최종 제출 파일(outputs/2022100114_final.csv)을 처음부터 재현한다 (Kaggle Recall@10 0.76462).
+# 최종 제출 파일(outputs/2022100114_final.csv)을 처음부터 재현한다 (Kaggle Recall@10 0.77026).
 #   bash run_all.sh           전체 실행 (CUDA GPU 필요, NVIDIA L4에서 약 7시간)
 #   bash run_all.sh --debug   작은 부분집합으로 흐름만 확인 (CPU 가능, 결과 이름에 _debug)
 # 고른 값(재순위화 방식, K, α, 일대일 보정 세기)은 configs/의 튜닝 기록을 쓴다. 여기서 다시 튜닝하지 않는다.
@@ -63,8 +63,8 @@ trained "rerank_single_full${tag}" "rerank_single_full${tag}" ||
   python -m scripts.rerank_train --layout single --data full --epochs 2 $flag
 # 7) test 질의마다 후보 100개 채점 (102분)
 python -m scripts.rerank_predict --layout single --model full $flag
-# 8) 예전 리뷰 붙이기 + 일대일 보정 → 형식 검사를 통과한 CSV (CPU 3분)
-python -m scripts.review --base rerank --model full $flag
+# 8) 예전 리뷰 점수 2개(설명에 붙이기, 리뷰끼리 비교) + 일대일 보정 → 형식 검사를 통과한 CSV (CPU 3분)
+python -m scripts.review --votes --base rerank --model full $flag
 
-cp "outputs/submissions/rerank_single_full_review${tag}.csv" "$final"
+cp "outputs/submissions/rerank_single_full_votes${tag}.csv" "$final"
 echo "[run_all] 완료 $(date) → 최종 제출 파일: $final"

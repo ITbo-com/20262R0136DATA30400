@@ -3,9 +3,11 @@ import csv
 import numpy as np
 import pytest
 
-from scripts.hybrid import (EQUAL_PARAMS, alpha_variants, candidate_stats, copy_problems, kaggle_settings,
-                            read_tune_table, train_item_share, write_kaggle)
+from scripts.hybrid import (CANDIDATE_DEPTH, CANDIDATE_PARAMS, EQUAL_PARAMS, alpha_variants, candidate_stats,
+                            copy_problems, kaggle_settings, main, read_tune_table, train_item_share, write_kaggle)
+from scripts.hybrid_files import DENSE_RUN, candidate_path, run_path
 from scripts.hybrid_tune import fuse_with
+from src.retrieval import load_run, save_run
 
 SUBMIT = {"bm25": "bm25plus", "method": "rrf", "k": 30, "alpha": 0.7}
 
@@ -124,3 +126,39 @@ def test_deeper_candidates_keep_the_same_top_100():
     assert (deep_scores[:, 99] == deep_scores[:, 100]).any()   # 100등·101등 동점이 실제로 있어야 이 테스트가 의미 있다
     assert np.array_equal(deep_rows[:, :100], top_rows_)
     assert np.array_equal(deep_scores[:, :100], top_scores)
+
+
+def toy_inputs(tmp_path, monkeypatch, argv, names):
+    """상품 320개짜리 장난감 자료와 names 검색기의 순위표만 있는 폴더 (튜닝 표는 없다)."""
+    monkeypatch.setattr("scripts.hybrid.OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr("scripts.hybrid_files.OUTPUT_DIR", tmp_path)
+    catalog = [{"item_id": f"I{i:03d}"} for i in range(320)]
+    splits = {"trainpart": [{"query_id": f"T{i}", "item_id": f"I{i:03d}"} for i in range(3)],
+              "dev": [{"query_id": f"D{i}", "item_id": f"I{i + 10:03d}"} for i in range(2)],
+              "test": [{"query_id": f"E{i}"} for i in range(2)]}
+    rng = np.random.default_rng(0)
+    for split, queries in splits.items():
+        for name in names:
+            rows = np.stack([rng.permutation(320)[:310] for _ in queries])
+            save_run(run_path(name, split), rows, -np.sort(-rng.random(rows.shape), axis=1),
+                     [q["query_id"] for q in queries])
+    monkeypatch.setattr("scripts.hybrid.load_splits", lambda debug: (catalog, *splits.values()))
+    monkeypatch.setattr("sys.argv", ["hybrid", *argv])
+    return splits
+
+
+def test_candidates_only_needs_no_tuning_table_and_writes_nothing_else(tmp_path, monkeypatch):
+    # 깨끗한 clone의 run_all.sh: 튜닝 표도 기본 BM25 순위표도 없다
+    splits = toy_inputs(tmp_path, monkeypatch, ["--candidates-only"], (DENSE_RUN, CANDIDATE_PARAMS["bm25"]))
+    main()
+    for split, queries in splits.items():
+        rows, _ = load_run(candidate_path(split, False), [q["query_id"] for q in queries])
+        assert rows.shape == (len(queries), CANDIDATE_DEPTH)
+    assert not (tmp_path / "submissions").exists() and not (tmp_path / "metrics").exists()
+
+
+def test_default_run_still_stops_without_the_tuning_table(tmp_path, monkeypatch):
+    toy_inputs(tmp_path, monkeypatch, [], (DENSE_RUN, "bm25", "bm25plus"))
+    with pytest.raises(SystemExit, match="hybrid_tune"):
+        main()
+    assert not (tmp_path / "candidates").exists()

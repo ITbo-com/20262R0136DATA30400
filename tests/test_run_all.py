@@ -1,10 +1,16 @@
 """run_all.sh와 configs/가 파이썬 코드와 어긋나지 않는지 (실제 실행 확인은 bash run_all.sh --debug)."""
+import json
+import re
 import shutil
 
-from scripts.demand import read_strength
+import pytest
+
+from scripts.demand import output_name, read_strength
 from scripts.demand_tune import rerank_source, strength_path
-from scripts.rerank_files import choice_path
-from src.utils import PROJECT_ROOT
+from scripts.dense_train import run_name
+from scripts.hybrid_files import DENSE_RUN
+from scripts.rerank_files import choice_path, model_dir, train_metrics_path
+from src.utils import PROJECT_ROOT, STUDENT_ID
 
 CONFIGS = PROJECT_ROOT / "configs"
 
@@ -19,3 +25,33 @@ def test_committed_choices_can_be_read_and_agree(tmp_path, monkeypatch):
     source = rerank_source(False)
     assert (source["layout"], source["K"], source["alpha"]) == ("single", 100, 0.6)
     assert read_strength("rerank", source, False)["strength"] == 0.05   # 두 기록의 재순위화 설정이 다르면 여기서 멈춘다
+
+
+def script(debug: bool) -> str:
+    """run_all.sh의 글자. ${tag}를 실행 때의 값으로 바꾼다."""
+    return (PROJECT_ROOT / "run_all.sh").read_text(encoding="utf-8").replace("${tag}", "_debug" if debug else "")
+
+
+@pytest.mark.parametrize("debug", (False, True))
+def test_run_all_uses_the_file_names_the_python_code_writes(debug):
+    text = script(debug)
+    dense = run_name("listwise", 384, False, debug)
+    assert run_name("listwise", 384, False, False) == DENSE_RUN
+    # 건너뛰기 확인: (기록 JSON, 모델 폴더). _debug가 Dense는 가운데, 재순위화는 끝에 붙는다
+    assert re.findall(r'trained "(\S+)" "(\S+)"', text) == [
+        (dense, f"{dense}_trainpart"), (f"{dense}_full", f"{dense}_full"),
+        (train_metrics_path("single", "full", debug).stem, model_dir("single", "full", debug).name)]
+    for path in (choice_path(debug), strength_path("rerank", debug)):
+        assert f'"outputs/metrics/{path.name}"' in text
+    review = output_name("rerank", "full", {"layout": "single"}, debug, suffix="review")
+    assert f'"outputs/submissions/{review}.csv"' in text
+    assert f'"outputs/{STUDENT_ID}_final{"_debug" if debug else ""}.csv"' in text
+
+
+def test_run_all_trains_and_predicts_with_the_committed_choice():
+    text = script(False)
+    choice = json.loads((CONFIGS / "rerank_choice.json").read_text(encoding="utf-8"))
+    winner = choice["winner"]
+    assert re.findall(r"rerank_train --layout (\w+) --data full --epochs (\d+)", text) == [
+        (winner, str(choice["layouts"][winner]["best_epoch"]))]
+    assert re.findall(r"rerank_predict --layout (\w+) --model full", text) == [winner]

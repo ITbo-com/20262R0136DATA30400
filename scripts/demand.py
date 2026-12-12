@@ -31,10 +31,10 @@ def targets(bases: list[str], models: list[str]) -> list[tuple[str, str]]:
     return [(base, model) for base in bases for model in (models if base == "rerank" else ["full"])]
 
 
-def output_name(base: str, model: str, source: dict | None, debug: bool) -> str:
-    """Kaggle 파일 이름 = 보정 전 이름 + _demand. 예: hybrid_demand, rerank_single_full_demand"""
+def output_name(base: str, model: str, source: dict | None, debug: bool, suffix: str = "demand") -> str:
+    """Kaggle 파일 이름 = 보정 전 이름 + _demand. 예: hybrid_demand, rerank_single_full_demand (scripts.review는 _review)"""
     name = submission_name(source["layout"], model, fused=False, debug=False) if base == "rerank" else base
-    return tag(f"{name}_demand", debug)
+    return tag(f"{name}_{suffix}", debug)
 
 
 def read_strength(base: str, source: dict | None, debug: bool) -> dict:
@@ -45,6 +45,18 @@ def read_strength(base: str, source: dict | None, debug: bool) -> dict:
     if choice["source"] != source:
         raise SystemExit(f"{path}: 세기를 고를 때의 재순위화 설정 {choice['source']} ≠ 지금 {source}\n먼저 실행: {how}")
     return choice
+
+
+def make_plan(bases: list[str], models: list[str], debug: bool, suffix: str = "demand") -> list[tuple[str, str, str, dict]]:
+    """만들 파일마다 (순위표, 모델, 파일 이름, 세기 기록). 준비가 덜 된 대상(세기, 재순위화 설정, test 예측 기록)이 하나라도 있으면 멈춘다."""
+    plan = []
+    for base, model in targets(bases, models):
+        source = rerank_source(debug) if base == "rerank" else None
+        if source:
+            require(predict_metrics_path(source["layout"], model, debug),
+                    f"python -m scripts.rerank_predict --layout {source['layout']} --model {model}" + (" --debug" if debug else ""))
+        plan.append((base, model, output_name(base, model, source, debug, suffix), read_strength(base, source, debug)))
+    return plan
 
 
 def kept_share(before: np.ndarray, after: np.ndarray) -> float:
@@ -59,16 +71,9 @@ def main() -> None:
     p.add_argument("--debug", action="store_true")
     args = p.parse_args()
     set_seed(SEED)
-    debug_flag = " --debug" if args.debug else ""
 
-    # 1) 파일을 쓰기 전에 모든 대상의 준비를 확인한다 (세기, 재순위화 설정, test 예측의 완료 표시)
-    plan = []
-    for base, model in targets(args.base, args.model):
-        source = rerank_source(args.debug) if base == "rerank" else None
-        if source:
-            require(predict_metrics_path(source["layout"], model, args.debug),
-                    f"python -m scripts.rerank_predict --layout {source['layout']} --model {model}{debug_flag}")
-        plan.append((base, model, output_name(base, model, source, args.debug), read_strength(base, source, args.debug)))
+    # 1) 파일을 쓰기 전에 모든 대상의 준비를 확인한다
+    plan = make_plan(args.base, args.model, args.debug)
     for _, _, name, _ in plan:   # 중간에 멈춰도 예전 파일이 새 결과처럼 남지 않게
         (OUTPUT_DIR / "submissions" / f"{name}.csv").unlink(missing_ok=True)
 

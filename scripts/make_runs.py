@@ -20,6 +20,7 @@ from src.bm25 import BM25
 from src.dense import search
 from src.evaluate import gold_rows, recall_at_k_rows
 from src.retrieval import load_embeddings, save_run
+from src.review_doc import attach_reviews
 from src.text import item_text, query_text
 from src.utils import SEED, require, set_seed
 
@@ -36,9 +37,14 @@ DENSE_MODEL = {"dev": "trainpart", "trainpart": "trainpart", "test": "full"}
 TRAINPART_BM25 = CANDIDATE_PARAMS["bm25"]   # trainpart 순위표는 후보를 만들 때 쓰는 BM25만 있으면 된다
 
 
-def fit_bm25(variant: dict, catalog: list[dict]) -> BM25:
-    """BM25 종류 설정 → 상품 문서로 색인한 BM25 (리뷰 IDF는 split마다 따로 fit_query_idf)."""
+def fit_bm25(variant: dict, catalog: list[dict], reviews: tuple[np.ndarray, list[str]] | None = None) -> BM25:
+    """BM25 종류 설정 → 상품 문서로 색인한 BM25 (리뷰 IDF는 split마다 따로 fit_query_idf).
+
+    reviews = (catalog 행 번호, 리뷰 묶음): 주면 그 상품들의 문서 뒤에 예전 리뷰를 붙여 색인한다 (src.review_doc).
+    """
     docs = [item_text(item, title_repeat=variant["title_repeat"]) for item in catalog]
+    if reviews is not None:
+        docs = attach_reviews(docs, *reviews)
     return BM25(k1=variant["k1"], b=variant["b"]).fit(docs)
 
 

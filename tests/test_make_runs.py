@@ -94,3 +94,13 @@ def test_bm25_splits_add_trainpart_only_for_the_candidate_bm25():
     assert all(splits[name] == ("dev", "test") for name in BM25_VARIANTS if name != TRAINPART_BM25)
     assert splits[TRAINPART_BM25] == ("dev", "test", "trainpart")
     assert bm25_splits(trainpart_only=True) == {TRAINPART_BM25: ("trainpart",)}
+
+
+def test_fit_bm25_can_attach_reviews_to_items():
+    # "wobble"은 상품 설명에 없고 B의 예전 리뷰에만 있다 → 붙인 색인에서만 B가 검색된다
+    catalog = [{"item_id": "A", "title": "red mug"}, {"item_id": "B", "title": "blue mug"}]
+    variant = {"title_repeat": 1, "k1": 3.0, "b": 1.0}
+    _, plain = fit_bm25(variant, catalog).search(["wobble"], k=2)
+    rows, scores = fit_bm25(variant, catalog, (np.array([1]), ["does not wobble"])).search(["wobble"], k=2)
+    assert plain.max() == 0
+    assert rows[0, 0] == 1 and scores[0, 0] > 0 and scores[0, 1] == 0

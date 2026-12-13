@@ -2,7 +2,7 @@
 
 Given five reviews of the same product, retrieve the 10 most likely products from a 50,000-item catalog. Metric: Recall@10.
 
-`bash run_all.sh` rebuilds the final submission from the raw data with no edits (Kaggle public Recall@10: **0.77026**).
+`bash run_all.sh` rebuilds the final submission from the raw data with no edits (Kaggle public Recall@10: **0.82546**).
 
 ## 1. Method
 
@@ -14,7 +14,10 @@ Given five reviews of the same product, retrieve the 10 most likely products fro
 3. **Training reviews.** Many test products also appear in the training data with five other reviews. Two scores from those reviews are added to the reranked score, each with weight 0.6:
    - *Review documents:* the training reviews are appended to the text of their products and BM25 is run again. The score is the change in BM25.
    - *Review votes:* the query is compared with the training reviews alone (BM25, no product text). Each query gives one point, shared among the best matches with a softmax.
-4. **Demand correction.** Each product belongs to almost exactly one query, so products that many queries compete for are lowered and products that few queries want are raised.
+4. **Review times.** The timestamps show whether a product fits the query, independently of the text. The score is a log-likelihood ratio and is added with weight 0.1:
+   - *Products with training reviews:* count how many of the 25 (query review, training review) pairs have the query review first. Ten reviews of one product that were split at random give a mixed order; a count of 0 or 25 (no overlap) has a chance of only 0.8%, but half of the wrong candidates look like that.
+   - *Other products:* a ridge regression predicts the typical review date from the product text and store. The score depends on the distance between this date and the query's median date.
+5. **Demand correction.** Each product belongs to almost exactly one query, so products that many queries compete for are lowered and products that few queries want are raised. When demand is counted, queries give fewer votes to products whose review times do not fit.
 
 Both pretrained models were trained on MS MARCO only, according to their model cards. No Amazon product data was used.
 
@@ -63,7 +66,7 @@ The run takes about 7 hours on an NVIDIA L4 (times measured per step):
 | 5. Hybrid candidates | `hybrid --candidates-only` | 5 min |
 | 6. Cross-encoder on all 20,000 training queries | `rerank_train --data full` | 222 min |
 | 7. Cross-encoder scores for the test candidates | `rerank_predict --model full` | 102 min |
-| 8. Training-review scores, demand correction, submission file | `review --votes --base rerank --model full` | 3 min |
+| 8. Training-review scores, review times, demand correction, submission file | `review --votes --time --base rerank --model full` | 4 min |
 
 - **Resuming.** If the run is interrupted, start the same command again. A training step (1, 2, 6) is skipped when both its record in `outputs/metrics/` and its model folder in `outputs/models/` exist. Delete the record to train again.
 - **Quick check.** `bash run_all.sh --debug` runs every step on a tiny subset, also on a CPU (about 40 minutes on a laptop, about 4 GB of free RAM). It writes `outputs/2022100114_final_debug.csv`, which only shows that the code runs; its predictions are meaningless.
@@ -79,6 +82,8 @@ The run takes about 7 hours on an NVIDIA L4 (times measured per step):
 | Hybrid mix | min-max, dense weight 0.6 | `hybrid_tune` | `scripts/hybrid.py` |
 | Reranker | one review at a time, top 100, weight 0.6, 2 epochs | `rerank_dev.sh`, `rerank_tune` | `configs/rerank_choice.json`, `run_all.sh` |
 | Demand correction | strength 0.05 | `demand_tune` | `configs/demand_rerank.json` |
+| Review times | score tables | `time_tune` | `configs/time_signal.json` |
+| Review times | weights 0.1 (score) and 0.3 (demand votes) | simulation on the held-out queries | `src/time_signal.py` |
 | Training reviews | weights 0.6 (documents) and 0.6 (votes) | public leaderboard, best of five combinations | `src/review_doc.py` |
 
 ## 6. Results
@@ -96,7 +101,12 @@ Kaggle public Recall@10:
 | + mixed with the hybrid score | 0.73592 |
 | + demand correction | 0.74811 |
 | + review documents only (weight 0.8) | 0.76462 |
-| + review documents and review votes (final) | **0.77026** |
+| + review documents and review votes | 0.77026 |
+| + review times of products with training reviews | 0.81851 |
+| + predicted review dates of other products | 0.82415 * |
+| + review times in the demand votes (final) | **0.82546** |
+
+\* Measured with a slightly different vocabulary for the date prediction (the 200,000 most frequent terms instead of terms found in at least 5 products).
 
 ## 7. Repository layout
 
@@ -113,7 +123,8 @@ Kaggle public Recall@10:
 ## 8. Reproducibility notes
 
 - All randomness is seeded with 42 (`random`, `numpy`, `torch`, `torch.cuda`) via `src.utils.set_seed`.
-- GPU training is not bit-identical between runs. Expect a score close to 0.77026, not an identical file.
+- GPU training is not bit-identical between runs. Expect a score close to 0.82546, not an identical file.
+- The review-time score assumes that the ten reviews of a product were split at random between the training and test sets. Confident matches support this, but the score would be weaker for data split by date.
 - The demand correction looks at all test queries together (transductive inference). It uses only the provided review text and no test labels.
 
 ## 9. LLM usage

@@ -27,16 +27,25 @@ def _top_minmax(rows: np.ndarray, scores: np.ndarray, depth: int) -> Run:
     return rows[:, :depth], minmax_rows(scores[:, :depth])
 
 
-def item_demand(runs: list[Run], n_items: int, temperature: float = TEMPERATURE, depth: int = DEPTH) -> np.ndarray:
+def item_demand(runs: list[Run], n_items: int, temperature: float = TEMPERATURE, depth: int = DEPTH,
+                extra: list[np.ndarray] | None = None) -> np.ndarray:
     """순위표들의 모든 질의가 투표한 상품별 인기 [상품 수]. 합 = 투표한 질의 수.
 
     상위 depth개 점수가 모두 같은 질의는 투표하지 않는다: 맞는 단어가 없어 순서가 행 번호 순일 뿐이다.
+    extra: 순위표마다 표를 나누기 전에 더할 점수 (src.time_signal의 시각 점수 × 세기). 자른 뒤의 rows와 같은 모양·순서.
     """
+    if extra is not None and len(extra) != len(runs):
+        raise ValueError(f"extra {len(extra)}개, 순위표 {len(runs)}개: 개수가 같아야 함")
     demand = np.zeros(n_items)
-    for run in runs:
+    for i, run in enumerate(runs):
         rows, scores = _top_minmax(*run, depth)
         voters = scores[:, 0] > 0                                   # min-max 1등이 0 = 점수가 모두 같음
-        votes = np.exp(scores[voters] / temperature)
+        logits = scores / temperature
+        if extra is not None:
+            if extra[i].shape != rows.shape or not np.isfinite(extra[i]).all():
+                raise ValueError(f"extra {extra[i].shape}: 상위 {depth}개로 자른 rows {rows.shape}와 같은 모양이고 NaN이 없어야 함")
+            logits = logits + extra[i]
+        votes = np.exp(logits[voters])
         votes /= votes.sum(axis=1, keepdims=True)
         demand += np.bincount(rows[voters].ravel(), weights=votes.ravel(), minlength=n_items)
     return demand

@@ -35,6 +35,20 @@ def test_item_demand_only_counts_the_top_depth_items():
     assert demand.sum() == pytest.approx(3.0)
 
 
+def test_item_demand_adds_the_extra_evidence_before_sharing_the_vote():
+    extra = np.array([[0.0, 0.0, 0.0], [-9.0, 0.0, 0.0], [0.0, 0.0, 0.0]])    # 질의2: A는 시기가 맞지 않음 → 표가 B로
+    plain, with_extra = (item_demand([(ROWS, SCORES)], n_items=3, extra=e) for e in (None, [extra]))
+    assert with_extra[0] < plain[0] - 0.6 and with_extra[1] > plain[1] + 0.6
+    assert with_extra.sum() == pytest.approx(3.0)
+    assert (item_demand([(ROWS, SCORES)], n_items=3, extra=[np.zeros((3, 3))]) == plain).all()
+
+
+@pytest.mark.parametrize("extra", ([np.zeros((3, 2))], [np.zeros((3, 3))] * 2, [np.full((3, 3), np.nan)]))
+def test_item_demand_rejects_extra_that_does_not_fit_the_runs(extra):
+    with pytest.raises(ValueError):
+        item_demand([(ROWS, SCORES)], n_items=3, extra=extra)
+
+
 def test_apply_demand_moves_each_gold_to_the_top():
     demand = item_demand([(ROWS, SCORES)], n_items=3)
     rows, scores = apply_demand(ROWS, SCORES, demand, strength=0.07)

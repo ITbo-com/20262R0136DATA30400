@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 
+import numpy as np
 import pytest
 
 from scripts.demand import output_name, read_strength
@@ -10,6 +11,8 @@ from scripts.demand_tune import rerank_source, strength_path
 from scripts.dense_train import run_name
 from scripts.hybrid_files import DENSE_RUN
 from scripts.rerank_files import choice_path, model_dir, train_metrics_path
+from scripts.time_tune import time_path
+from src.time_signal import GAP_EDGES, TimeSignal
 from src.utils import PROJECT_ROOT, STUDENT_ID
 
 CONFIGS = PROJECT_ROOT / "configs"
@@ -27,6 +30,14 @@ def test_committed_choices_can_be_read_and_agree(tmp_path, monkeypatch):
     assert read_strength("rerank", source, False)["strength"] == 0.05   # 두 기록의 재순위화 설정이 다르면 여기서 멈춘다
 
 
+def test_committed_time_tables_fit_the_code():
+    tables = json.loads((CONFIGS / "time_signal.json").read_text(encoding="utf-8"))
+    assert tables["gap_edges"] == GAP_EDGES.tolist()          # 다르면 scripts.review --time이 멈춘다
+    overlap, gap = np.array(tables["overlap_table"]), np.array(tables["gap_table"])
+    TimeSignal(np.zeros((1, 5)), np.array([True]), np.zeros(1), overlap, gap)   # 길이가 다르면 ValueError
+    assert np.isfinite(overlap).all() and np.isfinite(gap).all()
+
+
 def script(debug: bool) -> str:
     """run_all.sh의 글자. ${tag}를 실행 때의 값으로 바꾼다."""
     return (PROJECT_ROOT / "run_all.sh").read_text(encoding="utf-8").replace("${tag}", "_debug" if debug else "")
@@ -41,11 +52,11 @@ def test_run_all_uses_the_file_names_the_python_code_writes(debug):
     assert re.findall(r'trained "(\S+)" "(\S+)"', text) == [
         (dense, f"{dense}_trainpart"), (f"{dense}_full", f"{dense}_full"),
         (train_metrics_path("single", "full", debug).stem, model_dir("single", "full", debug).name)]
-    for path in (choice_path(debug), strength_path("rerank", debug)):
+    for path in (choice_path(debug), strength_path("rerank", debug), time_path(debug)):
         assert f'"outputs/metrics/{path.name}"' in text
-    votes = output_name("rerank", "full", {"layout": "single"}, debug, suffix="votes")
-    assert f'"outputs/submissions/{votes}.csv"' in text
-    assert "scripts.review --votes --base rerank --model full" in text   # 이 옵션이 있어야 _votes 파일이 생긴다
+    final = output_name("rerank", "full", {"layout": "single"}, debug, suffix="time")
+    assert f'"outputs/submissions/{final}.csv"' in text
+    assert "scripts.review --votes --time --base rerank --model full" in text   # 이 옵션이 있어야 _time 파일이 생긴다
     assert f'"outputs/{STUDENT_ID}_final{"_debug" if debug else ""}.csv"' in text
 
 

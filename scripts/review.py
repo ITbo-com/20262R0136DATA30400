@@ -3,14 +3,17 @@
   새 점수 = 순위표 점수(0~1) + WEIGHT × (리뷰를 붙인 BM25 점수 − 설명만 BM25 점수) − 세기 × log(인기)
 train 20,000건의 리뷰를 각자의 정답 상품 문서에 붙인다. test 리뷰는 질의로만 쓴다.
   --votes : 예전 리뷰끼리만 비교한 점수도 더한다 (세기는 src.review_doc.VOTES_WEIGHTS)
-실행: python -m scripts.review [--votes] [--base hybrid rerank] [--model trainpart full] [--debug]
-먼저 필요한 파일: scripts.demand와 같다 (bm25plus·하이브리드·재순위화의 test 파일과 기록, demand_<순위표>.json)
+  --time  : 시각 점수도 더하고 인기를 셀 때도 쓴다 (src.time_signal). 최종 구조라서 --votes와 함께만 쓴다
+실행: python -m scripts.review [--votes [--time]] [--base hybrid rerank] [--model trainpart full] [--debug]
+먼저 필요한 파일: scripts.demand와 같다 (bm25plus·하이브리드·재순위화의 test 파일과 기록, demand_<순위표>.json).
+                    --time은 time_signal.json도 (scripts.time_tune 또는 configs/에서 복사)
 결과:
   outputs/runs/bm25plus_reviews_test.npz                리뷰를 붙인 BM25 순위표
   outputs/submissions/hybrid_review.csv                 하이브리드 + 예전 리뷰 + 일대일 보정
   outputs/submissions/rerank_<방식>[_full]_review.csv   재순위화 + 예전 리뷰 + 일대일 보정
   outputs/metrics/review.json                           파일마다 세기, 일대일 보정만 한 상위 10과 겹치는 비율, train 상품 비율
   --votes면 outputs/runs/reviews_only_test.npz(예전 리뷰만 검색한 순위표)도 만들고, 파일 이름 끝이 _votes, 기록은 votes.json
+  --votes --time이면 파일 이름 끝이 _time, 기록은 time.json
 """
 import argparse
 
@@ -22,13 +25,15 @@ from scripts.dense_train import load_splits, save_json
 from scripts.hybrid import train_item_share, write_kaggle
 from scripts.hybrid_files import run_path, tag
 from scripts.make_runs import BM25_VARIANTS, DEPTH as RUN_DEPTH, fit_bm25
+from scripts.time_tune import load_signal
 from src.bm25 import BM25
-from src.demand import DEPTH, apply_demand
+from src.demand import DEPTH, apply_demand, item_demand
 from src.evaluate import gold_rows
 from src.fusion import Run
 from src.retrieval import load_run, save_run
 from src.review_doc import VOTE_BM25, VOTE_DEPTH, VOTES_WEIGHTS, WEIGHT, review_gain, review_votes
 from src.text import query_text
+from src.time_signal import DEMAND_WEIGHT as DEMAND_TIME_WEIGHT, WEIGHT as TIME_WEIGHT, review_times
 from src.utils import OUTPUT_DIR, SEED, TOP_K, require, set_seed
 
 REVIEW_RUN = f"{DEMAND_BM25}_reviews"   # 순위표 파일 이름: bm25plus_reviews
@@ -59,14 +64,17 @@ def write_vote_run(catalog: list[dict], train: list[dict], test: list[dict], deb
 def main() -> None:
     p = argparse.ArgumentParser(description="예전 리뷰 붙이기 test 적용 + Kaggle 파일")
     p.add_argument("--votes", action="store_true", help="예전 리뷰끼리만 비교한 점수도 더함 (파일 이름 끝 _votes)")
+    p.add_argument("--time", action="store_true", help="시각 점수도 더함 (파일 이름 끝 _time, --votes와 함께)")
     p.add_argument("--base", nargs="+", choices=BASES, default=list(BASES), help="점수를 더할 순위표")
     p.add_argument("--model", nargs="+", choices=MODELS, default=list(MODELS), help="(rerank) test 점수를 매긴 모델")
     p.add_argument("--debug", action="store_true")
     args = p.parse_args()
+    if args.time and not args.votes:
+        p.error("--time은 --votes와 함께 쓴다")
     set_seed(SEED)
 
     # 1) 몇 분 걸리는 검색 전에 모든 준비를 확인하고, 예전 파일이 새 결과처럼 남지 않게 지운다
-    suffix = "votes" if args.votes else "review"
+    suffix = "time" if args.time else "votes" if args.votes else "review"
     gain_weight, vote_weight = VOTES_WEIGHTS if args.votes else (WEIGHT, 0.0)
     plan = make_plan(args.base, args.model, args.debug, suffix=suffix)
     catalog, trainpart, dev, test = load_splits(args.debug)
@@ -74,12 +82,16 @@ def main() -> None:
     plain = load_run(require(run_path(tag(DEMAND_BM25, args.debug), "test"),
                              "python -m scripts.make_runs --bm25-only" + (" --debug" if args.debug else "")),
                      [q["query_id"] for q in test])
-    demand = load_demand("test", {"test": test}, n_items, args.debug)
+    demand = plain_demand = load_demand("test", {"test": test}, n_items, args.debug)
+    train = trainpart + dev
+    signal = load_signal(catalog, train, args.debug) if args.time else None
+    if signal is not None:   # 같은 bm25plus 순위표로 세되, 시기가 안 맞는 본 상품에는 표를 덜 준다
+        test_times = review_times(test)
+        demand = item_demand([plain], n_items, extra=[DEMAND_TIME_WEIGHT * signal.seen_scores(test_times, plain[0][:, :DEPTH])])
     for _, _, name, _ in plan:
         (OUTPUT_DIR / "submissions" / f"{name}.csv").unlink(missing_ok=True)
 
     # 2) 리뷰를 붙인 검색은 한 번만 하고, 순위표마다 자기 후보의 오른 점수를 더한다
-    train = trainpart + dev
     attached = write_review_run(catalog, train, test, min(RUN_DEPTH, n_items), args.debug)
     vote_run = write_vote_run(catalog, train, test, args.debug) if args.votes else None
     is_train = np.zeros(n_items, dtype=bool)
@@ -91,10 +103,13 @@ def main() -> None:
         bonus = gain_weight * review_gain(plain, attached, rows, n_items)
         if vote_run is not None:
             bonus = bonus + vote_weight * review_votes(vote_run, rows, n_items)
-        without, _ = apply_demand(rows, scores, demand, choice["strength"])
+        if signal is not None:
+            bonus = bonus + TIME_WEIGHT * signal.scores(test_times, rows)
+        without, _ = apply_demand(rows, scores, plain_demand, choice["strength"])
         ranked, _ = apply_demand(rows, scores, demand, choice["strength"], bonus=bonus)
         path = write_kaggle(name, ranked, test, id_list)
         f = files[name] = {"file": str(path), "base": base, "model": model, "weight": gain_weight, "vote_weight": vote_weight,
+                           **({"time_weight": TIME_WEIGHT, "demand_time_weight": DEMAND_TIME_WEIGHT} if signal else {}),
                            "strength": choice["strength"], "source": choice["source"], "kept_top10": kept_share(without[:, :TOP_K], ranked[:, :TOP_K]),
                            **train_item_share(ranked, is_train)}
         print(f"  {path.name:36s} 리뷰 세기 {gain_weight} + {vote_weight}, 일대일 세기 {f['strength']} | 일대일 보정만 한 상위 10과 겹침 "

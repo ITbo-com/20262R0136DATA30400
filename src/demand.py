@@ -11,7 +11,7 @@ import numpy as np
 from src.fusion import Run
 from src.rerank import minmax_rows
 
-DEPTH = 100         # 투표와 보정에 쓰는 등수 (50~300에서 결과가 비슷했다)
+DEPTH = 100         # 투표에 쓰는 등수 (50~300에서 결과가 비슷했다). 보정은 받은 후보 전부에 한다
 TEMPERATURE = 0.15  # 작을수록 표가 1등에 몰린다 (0.1~0.3에서 최고점이 비슷했다 → 조정하지 않는다)
 FLOOR = 1e-3        # 표를 거의 못 받은 상품의 인기 바닥값: log(0) 방지용
 
@@ -51,18 +51,19 @@ def item_demand(runs: list[Run], n_items: int, temperature: float = TEMPERATURE,
     return demand
 
 
-def apply_demand(rows: np.ndarray, scores: np.ndarray, demand: np.ndarray, strength: float, depth: int = DEPTH,
+def apply_demand(rows: np.ndarray, scores: np.ndarray, demand: np.ndarray, strength: float,
                  bonus: np.ndarray | None = None) -> Run:
-    """순위표의 상위 depth개를 새 점수로 다시 줄 세운 순위표. 동점이면 원래 순위가 높은 쪽이 앞 (strength 0 = 원래 순서).
+    """받은 후보 전부를 새 점수로 다시 줄 세운 순위표. 동점이면 원래 순위가 높은 쪽이 앞 (strength 0 = 원래 순서).
 
-    bonus: 0~1로 맞춘 점수에 더할 값 (src.review_doc의 오른 점수 × 세기). 자른 뒤의 rows와 같은 모양·순서.
+    몇 개까지 볼지는 순위표를 만드는 쪽이 정한다 (scripts.demand_tune.load_base: 재순위화는 K개, 하이브리드는 DEPTH개).
+    bonus: 0~1로 맞춘 점수에 더할 값 (src.review_doc의 오른 점수 × 세기). rows와 같은 모양·순서.
     """
     if strength < 0:
         raise ValueError(f"strength는 0 이상: {strength}")
-    rows, scaled = _top_minmax(rows, scores, depth)
+    rows, scaled = _top_minmax(rows, scores, rows.shape[1])
     if bonus is not None:
         if bonus.shape != rows.shape or not np.isfinite(bonus).all():
-            raise ValueError(f"bonus {bonus.shape}: 상위 {depth}개로 자른 rows {rows.shape}와 같은 모양이고 NaN이 없어야 함")
+            raise ValueError(f"bonus {bonus.shape}: rows {rows.shape}와 같은 모양이고 NaN이 없어야 함")
         scaled = scaled + bonus
     corrected = scaled - strength * np.log(np.maximum(demand[rows], FLOOR))
     order = np.argsort(-corrected, axis=1, kind="stable")

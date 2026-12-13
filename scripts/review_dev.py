@@ -23,7 +23,7 @@ from scripts.dense_train import load_splits, save_json
 from scripts.hybrid_files import run_path, tag
 from scripts.make_runs import BM25_VARIANTS, DEPTH as RUN_DEPTH, fit_bm25
 from src.bm25 import BM25
-from src.demand import DEPTH, apply_demand
+from src.demand import apply_demand
 from src.evaluate import gold_rows
 from src.fusion import Run
 from src.retrieval import load_run
@@ -100,8 +100,8 @@ def main() -> None:
     demand = load_demand("dev", {"dev": dev, "trainpart": trainpart}, n_items, args.debug)
     bases = {}
     for base in args.base:
-        (rows, scores), source = load_base(base, "dev", dev, args.debug)
-        bases[base] = (rows[:, :DEPTH], scores[:, :DEPTH], read_strength(base, source, args.debug))
+        run, source = load_base(base, "dev", dev, args.debug)
+        bases[base] = (*run, read_strength(base, source, args.debug))
 
     plain_index = fit_bm25(variant, catalog)
     saved_rows, _ = load_run(run_path(tag(DEMAND_BM25, args.debug), "dev"), [q["query_id"] for q in dev])

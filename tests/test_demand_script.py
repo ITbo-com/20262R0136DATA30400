@@ -64,7 +64,21 @@ def test_make_plan_needs_a_finished_test_prediction(out, monkeypatch):
     choice_path(False).write_text(json.dumps({"winner": "single", "layouts": {"single": SOURCE}}), encoding="utf-8")
     with pytest.raises(SystemExit, match="rerank_predict"):
         make_plan(["hybrid", "rerank"], ["trainpart"], debug=False)
-    predict_metrics_path("single", "trainpart", False).write_text("{}", encoding="utf-8")
+    predict_metrics_path("single", "trainpart", False).write_text(json.dumps({"K": 100}), encoding="utf-8")
     plan = make_plan(["hybrid", "rerank"], ["trainpart"], debug=False, suffix="review")
     assert [(base, model, name, choice["strength"]) for base, model, name, choice in plan] == [
         ("hybrid", "full", "hybrid_review", 0.07), ("rerank", "trainpart", "rerank_single_review", 0.05)]
+
+
+@pytest.mark.parametrize("scored, enough", ((50, False), (100, True), (200, True)))
+def test_make_plan_needs_test_scores_as_deep_as_the_chosen_k(out, monkeypatch, scored, enough):
+    # 더 깊게 채점한 파일은 앞 K개만 쓰면 된다. 얕은 파일이면 예전 제출 파일을 지우기 전에 멈춰야 한다
+    monkeypatch.setattr("scripts.rerank_files.OUTPUT_DIR", out)
+    write_choice("rerank", SOURCE)
+    choice_path(False).write_text(json.dumps({"winner": "single", "layouts": {"single": SOURCE}}), encoding="utf-8")
+    predict_metrics_path("single", "full", False).write_text(json.dumps({"K": scored}), encoding="utf-8")
+    if enough:
+        assert len(make_plan(["rerank"], ["full"], debug=False)) == 1
+    else:
+        with pytest.raises(SystemExit, match="rerank_predict"):
+            make_plan(["rerank"], ["full"], debug=False)

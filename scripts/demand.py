@@ -48,13 +48,19 @@ def read_strength(base: str, source: dict | None, debug: bool) -> dict:
 
 
 def make_plan(bases: list[str], models: list[str], debug: bool, suffix: str = "demand") -> list[tuple[str, str, str, dict]]:
-    """만들 파일마다 (순위표, 모델, 파일 이름, 세기 기록). 준비가 덜 된 대상(세기, 재순위화 설정, test 예측 기록)이 하나라도 있으면 멈춘다."""
+    """만들 파일마다 (순위표, 모델, 파일 이름, 세기 기록). 준비가 덜 된 대상(세기, 재순위화 설정, test 예측 기록)이 하나라도 있으면 멈춘다.
+
+    test 점수는 고른 K 이상으로 채점했어야 한다. 더 깊게 채점한 파일은 앞 K개만 쓴다 (K 200 점수로 K 100 파일도 만들 수 있다).
+    """
     plan = []
     for base, model in targets(bases, models):
         source = rerank_source(debug) if base == "rerank" else None
         if source:
-            require(predict_metrics_path(source["layout"], model, debug),
-                    f"python -m scripts.rerank_predict --layout {source['layout']} --model {model}" + (" --debug" if debug else ""))
+            how = f"python -m scripts.rerank_predict --layout {source['layout']} --model {model}" + (" --debug" if debug else "")
+            path = require(predict_metrics_path(source["layout"], model, debug), how)
+            scored = json.loads(path.read_text(encoding="utf-8"))["K"]
+            if scored < source["K"]:
+                raise SystemExit(f"{path}: test 후보를 {scored}개만 채점함 < 고른 K {source['K']}\n먼저 실행: {how}")
         plan.append((base, model, output_name(base, model, source, debug, suffix), read_strength(base, source, debug)))
     return plan
 

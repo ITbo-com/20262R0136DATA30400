@@ -99,7 +99,6 @@ def main() -> None:
     files = {}
     for base, model, name, choice in plan:
         (rows, scores), _ = load_base(base, "test", test, args.debug, model)
-        rows, scores = rows[:, :DEPTH], scores[:, :DEPTH]
         bonus = gain_weight * review_gain(plain, attached, rows, n_items)
         if vote_run is not None:
             bonus = bonus + vote_weight * review_votes(vote_run, rows, n_items)

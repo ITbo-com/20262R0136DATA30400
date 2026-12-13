@@ -62,7 +62,7 @@ def rerank_source(debug: bool) -> dict:
 
 def load_base(base: str, split: str, queries: list[dict], debug: bool,
               model_data: str = "trainpart") -> tuple[Run, dict | None]:
-    """보정할 순위표 + (rerank) 그 순위표를 만든 설정. model_data = 점수를 매긴 cross-encoder."""
+    """보정할 순위표 (하이브리드 상위 DEPTH개, 재순위화 상위 K개) + (rerank) 그 순위표를 만든 설정. model_data = 점수를 매긴 cross-encoder."""
     if base == "hybrid":
         return load_candidates(split, queries, debug, DEPTH), None
     source = rerank_source(debug)

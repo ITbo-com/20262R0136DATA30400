@@ -68,10 +68,13 @@ def test_apply_demand_floors_items_nobody_asked_for():
     assert scores[0].tolist() == pytest.approx([1.0, -0.1 * np.log(FLOOR)])   # log(0) = −∞가 아니라 바닥값
 
 
-def test_apply_demand_cuts_to_depth_before_scaling():
-    rows, scores = apply_demand(ROWS, SCORES, np.ones(3), strength=0.07, depth=2)
-    assert rows.tolist() == [[0, 1], [0, 1], [0, 2]]
-    assert scores.tolist() == [[1.0, 0.0]] * 3
+def test_apply_demand_keeps_every_candidate_it_is_given():
+    # 깊이는 순위표를 만드는 쪽(재순위화 K)이 정한다. 여기서 100개로 다시 자르면 K 200의 101~200등이 사라진다
+    rows, scores = np.arange(200)[None, :], np.linspace(1.0, 0.0, 200)[None, :]
+    demand = np.ones(200)
+    demand[150] = 1e-3                                                       # 151등만 아무도 안 찾는 상품
+    ranked, _ = apply_demand(rows, scores, demand, strength=0.2)
+    assert ranked.shape == (1, 200) and ranked[0, 0] == 150
 
 
 @pytest.mark.parametrize("rows, scores, strength", [

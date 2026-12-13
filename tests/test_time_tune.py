@@ -3,8 +3,8 @@ import json
 import numpy as np
 import pytest
 
-from scripts.time_tune import dev_tables, load_signal, past_reviews, time_path
-from src.time_signal import GAP_EDGES, YEAR_MS, overlap_table
+from scripts.time_tune import MIN_LEAD, dev_tables, load_signal, past_reviews, sure_pairs, time_path
+from src.time_signal import DATE_FEATURES, GAP_EDGES, YEAR_MS, overlap_table
 
 # 낱말로 시기를 알 수 있는 상품 80개: 짝수 = cassette(2005년쯤), 홀수 = wireless(2020년쯤)
 CATALOG = [{"item_id": f"I{i}", "title": ("wireless" if i % 2 else "cassette") + " gadget", "store": ""} for i in range(80)]
@@ -40,7 +40,7 @@ def test_dev_tables_do_not_count_the_gold_as_a_wrong_candidate():
 def write_tables(path, edges=GAP_EDGES):
     path.parent.mkdir(parents=True, exist_ok=True)
     tables = {"overlap_table": overlap_table(np.repeat(np.arange(26), 4)).tolist(), "gap_edges": list(map(float, edges)),
-              "gap_table": [0.1] * (len(GAP_EDGES) - 1)}
+              "gap_table": [0.1] * (len(GAP_EDGES) - 1), "date_weights": [0.5] * (DATE_FEATURES + 1)}
     path.write_text(json.dumps(tables), encoding="utf-8")
 
 
@@ -64,3 +64,11 @@ def test_load_signal_says_what_to_run_when_the_table_is_missing(tmp_path, monkey
     monkeypatch.setattr("scripts.time_tune.OUTPUT_DIR", tmp_path)
     with pytest.raises(SystemExit, match="scripts.time_tune"):
         load_signal(CATALOG, TRAIN, debug=False)
+
+
+def test_sure_pairs_need_both_channels_to_agree_and_a_clear_lead():
+    ranked = np.array([[7, 1], [7, 1], [7, 1], [7, 1]])                       # 재순위화 1등은 모두 상품 7
+    votes = (np.array([[7, 2], [7, 2], [3, 7], [7, 2]]),
+             np.array([[MIN_LEAD, 1.0], [MIN_LEAD - 0.1, 1.0], [9.0, 1.0], [0.0, 0.0]]))
+    # 질의 1 = 2등과 차이가 작음, 2 = 두 1등이 다름, 3 = 맞는 단어가 없음
+    assert sure_pairs(ranked, votes).tolist() == [0]

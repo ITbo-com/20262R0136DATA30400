@@ -33,7 +33,7 @@ from src.fusion import Run
 from src.retrieval import load_run, save_run
 from src.review_doc import VOTE_BM25, VOTE_DEPTH, VOTES_WEIGHTS, WEIGHT, review_gain, review_votes
 from src.text import query_text
-from src.time_signal import DEMAND_WEIGHT as DEMAND_TIME_WEIGHT, WEIGHT as TIME_WEIGHT, review_times
+from src.time_signal import DEMAND_WEIGHT as DEMAND_TIME_WEIGHT, SEEN_WEIGHT, WEIGHT as GUESSED_WEIGHT, review_times
 from src.utils import OUTPUT_DIR, SEED, TOP_K, require, set_seed
 
 REVIEW_RUN = f"{DEMAND_BM25}_reviews"   # 순위표 파일 이름: bm25plus_reviews
@@ -87,7 +87,7 @@ def main() -> None:
     signal = load_signal(catalog, train, args.debug) if args.time else None
     if signal is not None:   # 같은 bm25plus 순위표로 세되, 시기가 안 맞는 본 상품에는 표를 덜 준다
         test_times = review_times(test)
-        demand = item_demand([plain], n_items, extra=[DEMAND_TIME_WEIGHT * signal.seen_scores(test_times, plain[0][:, :DEPTH])])
+        demand = item_demand([plain], n_items, extra=[DEMAND_TIME_WEIGHT * signal.overlap_scores(test_times, plain[0][:, :DEPTH])])
     for _, _, name, _ in plan:
         (OUTPUT_DIR / "submissions" / f"{name}.csv").unlink(missing_ok=True)
 
@@ -104,12 +104,12 @@ def main() -> None:
         if vote_run is not None:
             bonus = bonus + vote_weight * review_votes(vote_run, rows, n_items)
         if signal is not None:
-            bonus = bonus + TIME_WEIGHT * signal.scores(test_times, rows)
+            bonus = bonus + signal.bonus(test_times, rows)
         without, _ = apply_demand(rows, scores, plain_demand, choice["strength"])
         ranked, _ = apply_demand(rows, scores, demand, choice["strength"], bonus=bonus)
         path = write_kaggle(name, ranked, test, id_list)
         f = files[name] = {"file": str(path), "base": base, "model": model, "weight": gain_weight, "vote_weight": vote_weight,
-                           **({"time_weight": TIME_WEIGHT, "demand_time_weight": DEMAND_TIME_WEIGHT} if signal else {}),
+                           **({"time_weight_seen": SEEN_WEIGHT, "time_weight_unseen": GUESSED_WEIGHT, "demand_time_weight": DEMAND_TIME_WEIGHT} if signal else {}),
                            "strength": choice["strength"], "source": choice["source"], "kept_top10": kept_share(without[:, :TOP_K], ranked[:, :TOP_K]),
                            **train_item_share(ranked, is_train)}
         print(f"  {path.name:36s} 리뷰 세기 {gain_weight} + {vote_weight}, 일대일 세기 {f['strength']} | 일대일 보정만 한 상위 10과 겹침 "

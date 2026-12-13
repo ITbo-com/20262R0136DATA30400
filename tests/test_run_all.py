@@ -34,8 +34,9 @@ def test_committed_time_tables_fit_the_code():
     tables = json.loads((CONFIGS / "time_signal.json").read_text(encoding="utf-8"))
     assert tables["gap_edges"] == GAP_EDGES.tolist()          # 다르면 scripts.review --time이 멈춘다
     overlap, gap = np.array(tables["overlap_table"]), np.array(tables["gap_table"])
-    TimeSignal(np.zeros((1, 5)), np.array([True]), np.zeros(1), overlap, gap)   # 길이가 다르면 ValueError
-    assert np.isfinite(overlap).all() and np.isfinite(gap).all()
+    dates = np.array(tables["date_weights"])
+    TimeSignal(np.zeros((1, 5)), np.array([True]), np.zeros(1), overlap, gap, dates)   # 길이가 다르면 ValueError
+    assert all(np.isfinite(values).all() for values in (overlap, gap, dates))
 
 
 def script(debug: bool) -> str:

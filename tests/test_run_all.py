@@ -26,7 +26,7 @@ def test_committed_choices_can_be_read_and_agree(tmp_path, monkeypatch):
     shutil.copy(CONFIGS / "rerank_choice.json", choice_path(False))
     shutil.copy(CONFIGS / "demand_rerank.json", strength_path("rerank", False))
     source = rerank_source(False)
-    assert (source["layout"], source["K"], source["alpha"]) == ("single", 100, 0.6)
+    assert (source["layout"], source["K"], source["alpha"]) == ("single", 200, 0.6)
     assert read_strength("rerank", source, False)["strength"] == 0.05   # 두 기록의 재순위화 설정이 다르면 여기서 멈춘다
 
 

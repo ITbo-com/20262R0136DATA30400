@@ -6,7 +6,7 @@ Given five reviews of the same product, retrieve the 10 most likely products fro
 
 ## 1. Method
 
-1. **Candidates.** A hybrid search keeps 100 products per query.
+1. **Candidates.** A hybrid search keeps the best 300 products per query; the reranker reads the top 200.
    - BM25 over the product text, with the title repeated three times and query words down-weighted when they are common in reviews ("love", "great").
    - A dense bi-encoder (`sentence-transformers/msmarco-bert-base-dot-v5`) fine-tuned with a listwise softmax loss over in-batch negatives.
    - Min-max normalized scores are mixed: 0.4 × BM25 + 0.6 × dense.
@@ -55,7 +55,7 @@ bash run_all.sh
 
 Output: `outputs/2022100114_final.csv`. The format (row count, order, 10 distinct catalog IDs per row) is validated before the file is written. The full log is in `outputs/logs/run_all.log`.
 
-The run takes about 7 hours on an NVIDIA L4 (times measured per step):
+The run takes about 8 hours 45 minutes on an NVIDIA L4 (times measured per step; step 7 is twice the time measured for 100 products per query):
 
 | Step | Script | Time |
 |---|---|---|
@@ -65,7 +65,7 @@ The run takes about 7 hours on an NVIDIA L4 (times measured per step):
 | 4. BM25 and dense rankings | `make_runs` | 4–12 min |
 | 5. Hybrid candidates | `hybrid --candidates-only` | 5 min |
 | 6. Cross-encoder on all 20,000 training queries | `rerank_train --data full` | 222 min |
-| 7. Cross-encoder scores for the test candidates | `rerank_predict --model full` | 102 min |
+| 7. Cross-encoder scores for the test candidates | `rerank_predict --model full` | about 205 min |
 | 8. Training-review scores, review times, demand correction, submission file | `review --votes --time --base rerank --model full` | 4 min |
 
 - **Resuming.** If the run is interrupted, start the same command again. A training step (1, 2, 6) is skipped when both its record in `outputs/metrics/` and its model folder in `outputs/models/` exist. Delete the record to train again.
@@ -80,8 +80,9 @@ The run takes about 7 hours on an NVIDIA L4 (times measured per step):
 | BM25 | k1 3.0, b 1.0, title × 3, review IDF | `bm25_tune`, `bm25plus_tune`, `hybrid_tune` | `scripts/make_runs.py` |
 | Dense model | listwise loss, 384 item tokens, 3 epochs | `dense_grid.sh`, `dense_summary` | `run_all.sh` |
 | Hybrid mix | min-max, dense weight 0.6 | `hybrid_tune` | `scripts/hybrid.py` |
-| Reranker | one review at a time, top 100, weight 0.6, 2 epochs | `rerank_dev.sh`, `rerank_tune` | `configs/rerank_choice.json`, `run_all.sh` |
-| Demand correction | strength 0.05 | `demand_tune` | `configs/demand_rerank.json` |
+| Reranker | one review at a time, weight 0.6, 2 epochs | `rerank_dev.sh`, `rerank_tune` | `configs/rerank_choice.json`, `run_all.sh` |
+| Reranker | top 200 products | simulation of the full scoring on the held-out queries | `configs/rerank_choice.json` |
+| Demand correction | strength 0.05 | `demand_tune`, simulation of the full scoring | `configs/demand_rerank.json` |
 | Review times | score tables, regression coefficients | `time_tune` | `configs/time_signal.json` |
 | Review times | weights 0.12 and 0.1 (scores), 0.3 (demand votes) | simulation on the held-out queries | `src/time_signal.py` |
 | Training reviews | weights 0.6 (documents) and 0.6 (votes) | public leaderboard, best of five combinations | `src/review_doc.py` |

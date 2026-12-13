@@ -2,7 +2,7 @@
 
 Given five reviews of the same product, retrieve the 10 most likely products from a 50,000-item catalog. Metric: Recall@10.
 
-`bash run_all.sh` rebuilds the final submission from the raw data with no edits (Kaggle public Recall@10: **0.83623**).
+`bash run_all.sh` rebuilds the final submission from the raw data with no edits (Kaggle public Recall@10: **0.84187**).
 
 ## 1. Method
 
@@ -106,7 +106,8 @@ Kaggle public Recall@10:
 | + review times of products with training reviews | 0.81851 |
 | + predicted review dates of other products | 0.82415 * |
 | + review times in the demand votes | 0.82546 |
-| + date features for products with training reviews (final) | **0.83623** |
+| + date features for products with training reviews | 0.83623 |
+| + reranking the hybrid top 200 instead of the top 100, all models retrained (final) | **0.84187** |
 
 \* Measured with a slightly different vocabulary for the date prediction (the 200,000 most frequent terms instead of terms found in at least 5 products).
 
@@ -125,7 +126,7 @@ Kaggle public Recall@10:
 ## 8. Reproducibility notes
 
 - All randomness is seeded with 42 (`random`, `numpy`, `torch`, `torch.cuda`) via `src.utils.set_seed`.
-- GPU training is not bit-identical between runs. Expect a score close to 0.83623, not an identical file.
+- GPU training is not bit-identical between runs. Expect a score close to 0.84187, not an identical file.
 - The review-time score assumes that the ten reviews of a product were split at random between the training and test sets. Confident matches support this, but the score would be weaker for data split by date.
 - The demand correction looks at all test queries together (transductive inference). It uses only the provided review text and no test labels.
 

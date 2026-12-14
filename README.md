@@ -55,18 +55,18 @@ bash run_all.sh
 
 Output: `outputs/2022100114_final.csv`. The format (row count, order, 10 distinct catalog IDs per row) is validated before the file is written. The full log is in `outputs/logs/run_all.log`.
 
-The run takes about 8 hours 45 minutes on an NVIDIA L4 (times measured per step; step 7 is twice the time measured for 100 products per query):
+The run that produced the final submission took 8 hours 42 minutes on an NVIDIA L4:
 
 | Step | Script | Time |
 |---|---|---|
-| 1. Dense model on 18,000 training queries (provides the reranker's hard negatives) | `dense_train --data trainpart` | 36 min |
+| 1. Dense model on 18,000 training queries (provides the reranker's hard negatives) | `dense_train --data trainpart` | 37 min |
 | 2. Dense model on all 20,000 training queries (searches the test set) | `dense_train --data full` | 34 min |
-| 3. Item and query vectors | `dense_encode` | 8 min |
-| 4. BM25 and dense rankings | `make_runs` | 4–12 min |
-| 5. Hybrid candidates | `hybrid --candidates-only` | 5 min |
-| 6. Cross-encoder on all 20,000 training queries | `rerank_train --data full` | 222 min |
-| 7. Cross-encoder scores for the test candidates | `rerank_predict --model full` | about 205 min |
-| 8. Training-review scores, review times, demand correction, submission file | `review --votes --time --base rerank --model full` | 4 min |
+| 3. Item and query vectors | `dense_encode` | 6 min |
+| 4. BM25 and dense rankings | `make_runs` | 4 min |
+| 5. Hybrid candidates | `hybrid --candidates-only` | 1 min |
+| 6. Cross-encoder on all 20,000 training queries | `rerank_train --data full` | 226 min |
+| 7. Cross-encoder scores for the test candidates | `rerank_predict --model full` | 211 min |
+| 8. Training-review scores, review times, demand correction, submission file | `review --votes --time --base rerank --model full` | 2 min |
 
 - **Resuming.** If the run is interrupted, start the same command again. A training step (1, 2, 6) is skipped when both its record in `outputs/metrics/` and its model folder in `outputs/models/` exist. Delete the record to train again.
 - **Quick check.** `bash run_all.sh --debug` runs every step on a tiny subset, also on a CPU (about 40 minutes on a laptop, about 4 GB of free RAM). It writes `outputs/2022100114_final_debug.csv`, which only shows that the code runs; its predictions are meaningless.

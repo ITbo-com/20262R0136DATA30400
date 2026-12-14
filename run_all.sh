@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 최종 제출 파일(outputs/2022100114_final.csv)을 처음부터 재현한다.
-#   bash run_all.sh           전체 실행 (CUDA GPU 필요, NVIDIA L4에서 약 8시간 45분)
+#   bash run_all.sh           전체 실행 (CUDA GPU 필요, NVIDIA L4에서 8시간 42분)
 #   bash run_all.sh --debug   작은 부분집합으로 흐름만 확인 (CPU 가능, 결과 이름에 _debug)
 # 고른 값(재순위화 방식, K, α, 일대일 보정 세기, 시각 점수표)은 configs/의 튜닝 기록을 쓴다. 여기서 다시 튜닝하지 않는다.
 # 학습 3개(1, 2, 6)는 기록 JSON과 모델 폴더가 둘 다 있으면 건너뛴다 → 중단된 뒤 다시 실행하면 이어진다.
@@ -47,24 +47,24 @@ trained() {
   echo "[run_all] $2: 끝난 학습이 있어 건너뜀 (다시 학습하려면 outputs/metrics/$1.json을 지울 것)"
 }
 
-# 1) Dense, train 18,000건 (36분): 6)의 오답 후보를 만드는 모델
+# 1) Dense, train 18,000건 (37분): 6)의 오답 후보를 만드는 모델
 trained "dense_listwise_384${tag}" "dense_listwise_384${tag}_trainpart" ||
   python -m scripts.dense_train --loss listwise --item-len 384 --data trainpart --epochs 3 $flag
 # 2) Dense, train 20,000건 (34분): test 검색용
 trained "dense_listwise_384${tag}_full" "dense_listwise_384${tag}_full" ||
   python -m scripts.dense_train --loss listwise --item-len 384 --data full --epochs 3 $flag
-# 3) 상품·질의 벡터 (8분)
+# 3) 상품·질의 벡터 (6분)
 python -m scripts.dense_encode $flag
-# 4) BM25·Dense 순위표 (CPU 4~12분)
+# 4) BM25·Dense 순위표 (CPU 4분)
 python -m scripts.make_runs $flag
-# 5) 하이브리드 후보 (CPU 5분)
+# 5) 하이브리드 후보 (CPU 1분)
 python -m scripts.hybrid --candidates-only $flag
-# 6) cross-encoder, train 20,000건 (222분)
+# 6) cross-encoder, train 20,000건 (226분)
 trained "rerank_single_full${tag}" "rerank_single_full${tag}" ||
   python -m scripts.rerank_train --layout single --data full --epochs 2 $flag
-# 7) test 질의마다 후보 200개 채점 (약 205분: 100개일 때 잰 102분의 2배)
+# 7) test 질의마다 후보 200개 채점 (211분)
 python -m scripts.rerank_predict --layout single --model full $flag
-# 8) 예전 리뷰 점수 2개(설명에 붙이기, 리뷰끼리 비교) + 시각 점수 + 일대일 보정 → 형식 검사를 통과한 CSV (CPU 4분)
+# 8) 예전 리뷰 점수 2개(설명에 붙이기, 리뷰끼리 비교) + 시각 점수 + 일대일 보정 → 형식 검사를 통과한 CSV (CPU 2분)
 python -m scripts.review --votes --time --base rerank --model full $flag
 
 cp "outputs/submissions/rerank_single_full_time${tag}.csv" "$final"

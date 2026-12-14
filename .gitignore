@@ -1,7 +1,5 @@
 # 데이터 (공식 배포 폴더) 및 과제 설명 파일
 project_release/
-final_project*.pdf
-final_project_ko.md
 
 # 결과물, 모델 가중치
 outputs/

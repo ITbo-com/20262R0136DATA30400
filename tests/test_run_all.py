@@ -11,7 +11,9 @@ from scripts.demand_tune import rerank_source, strength_path
 from scripts.dense_train import run_name
 from scripts.hybrid_files import DENSE_RUN
 from scripts.rerank_files import choice_path, model_dir, train_metrics_path
+from scripts.review import match_path
 from scripts.time_tune import time_path
+from src.one_to_one import match_probability
 from src.time_signal import GAP_EDGES, TimeSignal
 from src.utils import PROJECT_ROOT, STUDENT_ID
 
@@ -39,6 +41,12 @@ def test_committed_time_tables_fit_the_code():
     assert all(np.isfinite(values).all() for values in (overlap, gap, dates))
 
 
+def test_committed_match_weights_fit_the_code():
+    match = json.loads((CONFIGS / "match_prob.json").read_text(encoding="utf-8"))
+    prob = match_probability(np.array([[1.0, 0.8, 0.5]]), np.array(match["weights"]), match["missing"])   # 길이가 다르면 ValueError
+    assert prob.sum() == pytest.approx(1 - match["missing"]) and (np.diff(prob) < 0).all()
+
+
 def script(debug: bool) -> str:
     """run_all.sh의 글자. ${tag}를 실행 때의 값으로 바꾼다."""
     return (PROJECT_ROOT / "run_all.sh").read_text(encoding="utf-8").replace("${tag}", "_debug" if debug else "")
@@ -53,11 +61,11 @@ def test_run_all_uses_the_file_names_the_python_code_writes(debug):
     assert re.findall(r'trained "(\S+)" "(\S+)"', text) == [
         (dense, f"{dense}_trainpart"), (f"{dense}_full", f"{dense}_full"),
         (train_metrics_path("single", "full", debug).stem, model_dir("single", "full", debug).name)]
-    for path in (choice_path(debug), strength_path("rerank", debug), time_path(debug)):
+    for path in (choice_path(debug), strength_path("rerank", debug), time_path(debug), match_path(debug)):
         assert f'"outputs/metrics/{path.name}"' in text
-    final = output_name("rerank", "full", {"layout": "single"}, debug, suffix="time")
+    final = output_name("rerank", "full", {"layout": "single"}, debug, suffix="unique")
     assert f'"outputs/submissions/{final}.csv"' in text
-    assert "scripts.review --votes --time --base rerank --model full" in text   # 이 옵션이 있어야 _time 파일이 생긴다
+    assert "scripts.review --votes --time --unique --base rerank --model full" in text   # 이 옵션이 있어야 _unique 파일이 생긴다
     assert f'"outputs/{STUDENT_ID}_final{"_debug" if debug else ""}.csv"' in text
 
 

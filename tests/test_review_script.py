@@ -1,8 +1,11 @@
+import json
+
 import numpy as np
+import pytest
 
 from scripts.hybrid_files import run_path
 from scripts.make_runs import BM25_VARIANTS, fit_bm25
-from scripts.review import write_review_run, write_vote_run
+from scripts.review import main, match_path, read_match, write_review_run, write_vote_run
 from src.retrieval import load_run
 from src.text import query_text
 
@@ -38,3 +41,22 @@ def test_write_vote_run_searches_only_train_reviews_and_returns_catalog_rows(tmp
     assert rows.tolist() == [[1, 2], [2, 1]] and (scores[:, 0] > scores[:, 1]).all()
     saved = load_run(run_path("reviews_only_debug", "test"), ["E1", "E2"])
     assert (saved[0] == rows).all() and np.allclose(saved[1], scores)
+
+
+@pytest.mark.parametrize("options", (["--unique", "--base", "rerank"], ["--votes", "--time", "--unique"]))
+def test_unique_needs_the_final_scores_of_the_reranked_list(options, monkeypatch, capsys):
+    # 확률의 계수는 최종 점수(리뷰 + 시각)를 더한 재순위화 순위표에서만 맞췄다
+    monkeypatch.setattr("sys.argv", ["review", *options])
+    with pytest.raises(SystemExit):
+        main()
+    assert "--unique는" in capsys.readouterr().err
+
+
+def test_read_match_stops_when_the_rerank_setting_changed(tmp_path, monkeypatch):
+    monkeypatch.setattr("scripts.review.OUTPUT_DIR", tmp_path)
+    (tmp_path / "metrics").mkdir()
+    source = {"layout": "single", "K": 200}
+    match_path(False).write_text(json.dumps({"weights": [1], "missing": 0.1, "source": source}), encoding="utf-8")
+    assert read_match(source, False)["missing"] == 0.1
+    with pytest.raises(SystemExit):
+        read_match({**source, "K": 100}, False)

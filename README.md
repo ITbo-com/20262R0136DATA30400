@@ -2,7 +2,7 @@
 
 Given five reviews of the same product, retrieve the 10 most likely products from a 50,000-item catalog. Metric: Recall@10.
 
-`bash run_all.sh` rebuilds the final submission from the raw data with no edits (Kaggle public Recall@10: **0.84187**).
+`bash run_all.sh` rebuilds the final submission from the raw data with no edits (Kaggle public Recall@10: **0.85416**).
 
 ## 1. Method
 
@@ -18,6 +18,7 @@ Given five reviews of the same product, retrieve the 10 most likely products fro
    - *Products with training reviews:* count how many of the 25 (query review, training review) pairs have the query review first. Ten reviews of one product that were split at random give a mixed order; a count of 0 or 25 (no overlap) has a chance of only 0.8%, but half of the wrong candidates look like that. A logistic regression combines this count with date features, such as how close the query dates are to the training-review dates (kernel density). It is trained on 699 test queries whose product is clear from the text alone (the reranker and the review-to-review search agree with a clear lead); no test labels are used. Weight 0.12.
    - *Other products:* a ridge regression predicts the typical review date from the product text and store. The score depends on the distance between this date and the query's median date. Weight 0.1.
 5. **Demand correction.** Each product belongs to almost exactly one query, so products that many queries compete for are lowered and products that few queries want are raised. When demand is counted, queries give fewer votes to products whose review times do not fit.
+6. **One query per product.** The demand above is counted with BM25 scores only, and after step 5, 41% of the test queries still share their top product with another query. The final scores are turned into match probabilities (a softmax over five features of the score and the rank), and belief propagation between queries and products lowers a product when another query is more likely to own it.
 
 Both pretrained models were trained on MS MARCO only, according to their model cards. No Amazon product data was used.
 
@@ -66,14 +67,16 @@ The run that produced the final submission took 8 hours 42 minutes on an NVIDIA 
 | 5. Hybrid candidates | `hybrid --candidates-only` | 1 min |
 | 6. Cross-encoder on all 20,000 training queries | `rerank_train --data full` | 226 min |
 | 7. Cross-encoder scores for the test candidates | `rerank_predict --model full` | 211 min |
-| 8. Training-review scores, review times, demand correction, submission file | `review --votes --time --base rerank --model full` | 2 min |
+| 8. Training-review scores, review times, demand correction, one query per product, submission file | `review --votes --time --unique --base rerank --model full` | 2 min * |
+
+\* Measured before the one-query-per-product step was added. That step needs no GPU. Steps 1–7 have not changed since that run.
 
 - **Resuming.** If the run is interrupted, start the same command again. A training step (1, 2, 6) is skipped when both its record in `outputs/metrics/` and its model folder in `outputs/models/` exist. Delete the record to train again.
 - **Quick check.** `bash run_all.sh --debug` runs every step on a tiny subset, also on a CPU (about 40 minutes on a laptop, about 4 GB of free RAM). It writes `outputs/2022100114_final_debug.csv`, which only shows that the code runs; its predictions are meaningless.
 
 ## 5. Chosen settings
 
-`run_all.sh` uses recorded settings and does not tune again. All of them except the last were chosen on 2,000 held-out training queries (`splits/dev_query_ids.txt`).
+`run_all.sh` uses recorded settings and does not tune again. All of them except the weights of the training reviews were chosen on 2,000 held-out training queries (`splits/dev_query_ids.txt`).
 
 | Setting | Value | Chosen with | Stored in |
 |---|---|---|---|
@@ -85,6 +88,7 @@ The run that produced the final submission took 8 hours 42 minutes on an NVIDIA 
 | Demand correction | strength 0.05 | `demand_tune`, simulation of the full scoring | `configs/demand_rerank.json` |
 | Review times | score tables, regression coefficients | `time_tune` | `configs/time_signal.json` |
 | Review times | weights 0.12 and 0.1 (scores), 0.3 (demand votes) | simulation on the held-out queries | `src/time_signal.py` |
+| One query per product | five softmax weights, 3.5% chance that the product is not among the candidates | simulation of the full scoring on the held-out queries | `configs/match_prob.json` |
 | Training reviews | weights 0.6 (documents) and 0.6 (votes) | public leaderboard, best of five combinations | `src/review_doc.py` |
 
 ## 6. Results
@@ -107,7 +111,10 @@ Kaggle public Recall@10:
 | + predicted review dates of other products | 0.82415 * |
 | + review times in the demand votes | 0.82546 |
 | + date features for products with training reviews | 0.83623 |
-| + reranking the hybrid top 200 instead of the top 100, all models retrained (final) | **0.84187** |
+| + reranking the hybrid top 200 instead of the top 100, all models retrained | 0.84187 |
+| + one query per product, half strength | 0.84812 |
+| + one query per product, without the demand correction | 0.85406 |
+| + one query per product (final) | **0.85416** |
 
 \* Measured with a slightly different vocabulary for the date prediction (the 200,000 most frequent terms instead of terms found in at least 5 products).
 
@@ -126,9 +133,9 @@ Kaggle public Recall@10:
 ## 8. Reproducibility notes
 
 - All randomness is seeded with 42 (`random`, `numpy`, `torch`, `torch.cuda`) via `src.utils.set_seed`.
-- GPU training is not bit-identical between runs. Expect a score close to 0.84187, not an identical file.
+- GPU training is not bit-identical between runs. Expect a score close to 0.85416, not an identical file.
 - The review-time score assumes that the ten reviews of a product were split at random between the training and test sets. Confident matches support this, but the score would be weaker for data split by date.
-- The demand correction looks at all test queries together (transductive inference). It uses only the provided review text and no test labels.
+- The demand correction and the one-query-per-product step look at all test queries together (transductive inference). They use only the provided review text and no test labels.
 
 ## 9. LLM usage
 

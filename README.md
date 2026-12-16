@@ -76,7 +76,7 @@ The run that produced the final submission took 8 hours 42 minutes on an NVIDIA 
 
 ## 5. Chosen settings
 
-`run_all.sh` uses recorded settings and does not tune again. All of them except the weights of the training reviews were chosen on 2,000 held-out training queries (`splits/dev_query_ids.txt`).
+`run_all.sh` uses recorded settings and does not tune again. Except where the table names the public leaderboard, they were chosen on 2,000 held-out training queries (`splits/dev_query_ids.txt`).
 
 | Setting | Value | Chosen with | Stored in |
 |---|---|---|---|
@@ -88,7 +88,7 @@ The run that produced the final submission took 8 hours 42 minutes on an NVIDIA 
 | Demand correction | strength 0.05 | `demand_tune`, simulation of the full scoring | `configs/demand_rerank.json` |
 | Review times | score tables, regression coefficients | `time_tune` | `configs/time_signal.json` |
 | Review times | weights 0.12 and 0.1 (scores), 0.3 (demand votes) | simulation on the held-out queries | `src/time_signal.py` |
-| One query per product | five softmax weights, 3.5% chance that the product is not among the candidates | simulation of the full scoring on the held-out queries | `configs/match_prob.json` |
+| One query per product | five softmax weights, 3.5% chance that the product is not among the candidates | simulation of the full scoring on the held-out queries; this variant: public leaderboard, best of three | `configs/match_prob.json` |
 | Training reviews | weights 0.6 (documents) and 0.6 (votes) | public leaderboard, best of five combinations | `src/review_doc.py` |
 
 ## 6. Results

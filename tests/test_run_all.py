@@ -10,9 +10,11 @@ from scripts.demand import output_name, read_strength
 from scripts.demand_tune import rerank_source, strength_path
 from scripts.dense_train import run_name
 from scripts.hybrid_files import DENSE_RUN
+from scripts.meta_tune import meta_path
 from scripts.rerank_files import choice_path, model_dir, train_metrics_path
 from scripts.review import match_path
 from scripts.time_tune import time_path
+from src.meta_signal import META_NAMES, MetaSignal
 from src.one_to_one import match_probability
 from src.time_signal import GAP_EDGES, TimeSignal
 from src.utils import PROJECT_ROOT, STUDENT_ID
@@ -41,6 +43,14 @@ def test_committed_time_tables_fit_the_code():
     assert all(np.isfinite(values).all() for values in (overlap, gap, dates))
 
 
+def test_committed_meta_weights_fit_the_code():
+    record = json.loads((CONFIGS / "meta_signal.json").read_text(encoding="utf-8"))
+    assert record["fields"] == list(META_NAMES)               # 다르면 scripts.review --meta가 멈춘다
+    weights = [np.array(record[name]) for name in ("seen_weights", "unseen_weights")]
+    MetaSignal(None, np.zeros((1, 5, 4)), np.zeros((1, 4)), *weights)                  # 길이가 다르면 ValueError
+    assert all(np.isfinite(values).all() for values in weights)
+
+
 def test_committed_match_weights_fit_the_code():
     match = json.loads((CONFIGS / "match_prob.json").read_text(encoding="utf-8"))
     prob = match_probability(np.array([[1.0, 0.8, 0.5]]), np.array(match["weights"]), match["missing"])   # 길이가 다르면 ValueError
@@ -61,11 +71,11 @@ def test_run_all_uses_the_file_names_the_python_code_writes(debug):
     assert re.findall(r'trained "(\S+)" "(\S+)"', text) == [
         (dense, f"{dense}_trainpart"), (f"{dense}_full", f"{dense}_full"),
         (train_metrics_path("single", "full", debug).stem, model_dir("single", "full", debug).name)]
-    for path in (choice_path(debug), strength_path("rerank", debug), time_path(debug), match_path(debug)):
+    for path in (choice_path(debug), strength_path("rerank", debug), time_path(debug), meta_path(debug), match_path(debug)):
         assert f'"outputs/metrics/{path.name}"' in text
     final = output_name("rerank", "full", {"layout": "single"}, debug, suffix="unique")
     assert f'"outputs/submissions/{final}.csv"' in text
-    assert "scripts.review --votes --time --unique --base rerank --model full" in text   # 이 옵션이 있어야 _unique 파일이 생긴다
+    assert "scripts.review --votes --time --meta --unique --base rerank --model full" in text   # 이 옵션이 있어야 _unique 파일이 생긴다
     assert f'"outputs/{STUDENT_ID}_final{"_debug" if debug else ""}.csv"' in text
 
 

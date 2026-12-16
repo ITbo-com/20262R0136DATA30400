@@ -169,18 +169,30 @@ def _fit_predict(text, store: np.ndarray, rows: np.ndarray, years: np.ndarray, t
     return model.predict(hstack([text[targets], store_features(targets)]).tocsr()) + mean
 
 
+def predict_values(catalog: list[dict], rows: np.ndarray, values: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """리뷰가 있는 상품 rows의 값 [len(rows) × F]으로 배워, 리뷰가 없는 상품 targets의 값 [len(targets) × F]을 예측한다."""
+    features = _item_features(catalog)
+    return np.column_stack([_fit_predict(*features, rows, column, targets) for column in values.T])
+
+
 def predict_release(catalog: list[dict], rows: np.ndarray, years: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """리뷰가 있는 상품 rows의 가운데 시각 years로 배워, 리뷰가 없는 상품 targets의 시기(년)를 예측한다."""
-    return _fit_predict(*_item_features(catalog), rows, years, targets)
+    return predict_values(catalog, rows, years[:, None], targets)[:, 0]
+
+
+def values_by_fold(catalog: list[dict], rows: np.ndarray, values: np.ndarray, n_folds: int = N_FOLDS) -> np.ndarray:
+    """rows 자신의 값을 예측 [values와 같은 모양]. 자기 값을 보지 않은 모델로만 예측한다 (n_folds겹)."""
+    features = _item_features(catalog)
+    out = np.zeros(values.shape)
+    for fit, held in KFold(n_folds, shuffle=True, random_state=SEED).split(rows):
+        for f in range(values.shape[1]):
+            out[held, f] = _fit_predict(*features, rows[fit], values[fit, f], rows[held])
+    return out
 
 
 def release_by_fold(catalog: list[dict], rows: np.ndarray, years: np.ndarray, n_folds: int = N_FOLDS) -> np.ndarray:
     """rows 자신의 시기를 예측 [len(rows)]. 자기 시각을 보지 않은 모델로만 예측한다 (n_folds겹)."""
-    features = _item_features(catalog)
-    out = np.zeros(len(rows))
-    for fit, held in KFold(n_folds, shuffle=True, random_state=SEED).split(rows):
-        out[held] = _fit_predict(*features, rows[fit], years[fit], rows[held])
-    return out
+    return values_by_fold(catalog, rows, years[:, None], n_folds)[:, 0]
 
 
 @dataclass(frozen=True)

@@ -43,9 +43,18 @@ def test_write_vote_run_searches_only_train_reviews_and_returns_catalog_rows(tmp
     assert (saved[0] == rows).all() and np.allclose(saved[1], scores)
 
 
-@pytest.mark.parametrize("options", (["--unique", "--base", "rerank"], ["--votes", "--time", "--unique"]))
-def test_unique_needs_the_final_scores_of_the_reranked_list(options, monkeypatch, capsys):
-    # 확률의 계수는 최종 점수(리뷰 + 시각)를 더한 재순위화 순위표에서만 맞췄다
+def test_meta_replaces_the_time_score_so_it_needs_the_time_option(monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["review", "--votes", "--meta"])
+    with pytest.raises(SystemExit):
+        main()
+    assert "--meta는" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("options", (["--unique", "--base", "rerank"], ["--votes", "--time", "--unique", "--base", "rerank"],
+                                     ["--votes", "--time", "--meta", "--unique"]))
+def test_unique_needs_the_final_scores_of_the_reranked_list(options, tmp_path, monkeypatch, capsys):
+    # 확률의 계수는 최종 점수(리뷰 글 + 시각 + 리뷰 정보)를 더한 재순위화 순위표에서만 맞췄다
+    monkeypatch.setattr("scripts.rerank_files.OUTPUT_DIR", tmp_path)   # 막지 못해도 실제 결과 파일은 건드리지 않게
     monkeypatch.setattr("sys.argv", ["review", *options])
     with pytest.raises(SystemExit):
         main()

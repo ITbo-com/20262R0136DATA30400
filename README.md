@@ -72,6 +72,7 @@ The run that produced the final submission took 8 hours 42 minutes on an NVIDIA 
 \* Measured before the review metadata and the one-query-per-product step were added. Step 8 now takes about 4 minutes on a laptop CPU and needs no GPU. Steps 1–7 have not changed since that run.
 
 - **Resuming.** If the run is interrupted, start the same command again. A training step (1, 2, 6) is skipped when both its record in `outputs/metrics/` and its model folder in `outputs/models/` exist. Delete the record to train again.
+- **Trained models.** The three models that produced the final submission are on [Google Drive](https://drive.google.com/file/d/1jTf0vSJtrL-qIgvKZMfcwDsLRDwHmk-O/view?usp=drive_link) (`models_k200.tar`, 964 MB). Run `tar xf models_k200.tar` at the repository root: it restores the three model folders in `outputs/models/` and their records in `outputs/metrics/`, so `run_all.sh` skips steps 1, 2 and 6 and takes about 3 hours 45 minutes on an L4.
 - **Quick check.** `bash run_all.sh --debug` runs every step on a tiny subset, also on a CPU (about 40 minutes on a laptop, about 4 GB of free RAM). It writes `outputs/2022100114_final_debug.csv`, which only shows that the code runs; its predictions are meaningless.
 
 ## 5. Chosen settings
@@ -137,7 +138,7 @@ Kaggle public Recall@10:
 ## 8. Reproducibility notes
 
 - All randomness is seeded with 42 (`random`, `numpy`, `torch`, `torch.cuda`) via `src.utils.set_seed`.
-- GPU training is not bit-identical between runs. Expect a score close to 0.86927, not an identical file.
+- GPU training is not bit-identical between runs. Expect a score close to 0.86927, not an identical file. A second run of the final code retrained the three models (steps 1, 2 and 6): every training loss and the held-out Recall@10 of the step-1 model stayed within 0.001 of the first run (0.6160 vs 0.6170). That run stopped during step 7 when the cloud instance was shut down.
 - The review-time and metadata scores assume that the ten reviews of a product were split at random between the training and test sets. Confident matches support this, but the scores would be weaker for data split by date. Helpful votes also grow with the age of a review, so they would help less for newly written reviews.
 - The demand correction and the one-query-per-product step look at all test queries together (transductive inference). They use only the provided review text and no test labels.
 

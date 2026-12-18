@@ -47,7 +47,7 @@ def test_committed_meta_weights_fit_the_code():
     record = json.loads((CONFIGS / "meta_signal.json").read_text(encoding="utf-8"))
     assert record["fields"] == list(META_NAMES)               # 다르면 scripts.review --meta가 멈춘다
     weights = [np.array(record[name]) for name in ("seen_weights", "unseen_weights")]
-    MetaSignal(None, np.zeros((1, 5, 4)), np.zeros((1, 4)), *weights)                  # 길이가 다르면 ValueError
+    MetaSignal(None, np.zeros((1, 5, len(META_NAMES))), np.zeros((1, len(META_NAMES))), *weights)   # 길이가 다르면 ValueError
     assert all(np.isfinite(values).all() for values in weights)
 
 

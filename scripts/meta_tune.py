@@ -1,9 +1,9 @@
 """리뷰 정보 신호(src.meta_signal)의 계수 2벌을 만든다 (CPU 약 2분). 세기는 고르지 않는다 (src.meta_signal의 상수).
 
-  seen_weights  : 본 상품 후보의 특징 20개(날짜 8 + 리뷰 정보 12) → 로그 우도비
+  seen_weights  : 본 상품 후보의 특징 16개(날짜 8 + 리뷰 정보 8) → 로그 우도비
                   맞는 상품 = test에서 리뷰 내용으로 확실한 짝 (scripts.time_tune의 sure_pairs), 틀린 후보 = 그 질의의 나머지 본 상품 후보
                   정답 라벨은 쓰지 않는다
-  unseen_weights: 안 본 상품 후보의 특징 12개(설명으로 예측한 값과의 차이) → 로그 우도비
+  unseen_weights: 안 본 상품 후보의 특징 8개(설명으로 예측한 값과의 차이) → 로그 우도비
                   맞는 상품 = trainpart 상품과 자기 리뷰 (예측은 5겹: 자기 리뷰를 보지 않은 모델), 틀린 후보 = dev 후보 상위 100 중 안 본 상품
 dev 정답의 리뷰는 예측을 배울 때 쓰지 않는다.
 실행: python -m scripts.meta_tune
@@ -34,7 +34,7 @@ def meta_path(debug: bool) -> Path:
 
 
 def past_meta(train: list[dict], rows: np.ndarray, n_items: int) -> np.ndarray:
-    """예전 리뷰의 정보 [상품 수 × 5 × 4]. rows = train 정답 상품의 행 번호. 리뷰가 없는 상품은 0."""
+    """예전 리뷰의 정보 [상품 수 × 5 × 2]. rows = train 정답 상품의 행 번호. 리뷰가 없는 상품은 0."""
     reviews = review_meta(train)
     meta = np.zeros((n_items, *reviews.shape[1:]))
     meta[rows] = reviews
@@ -72,7 +72,7 @@ def learn_unseen_weights(catalog: list[dict], trainpart: list[dict], dev: list[d
     own_times, own_meta = review_times(trainpart), review_meta(trainpart)
     dev_times, dev_meta = review_times(dev), review_meta(dev)
 
-    # 예측할 값 5개: 시기(년) + 정보 4가지의 평균
+    # 예측할 값 3개: 시기(년) + 정보 2가지의 평균
     values = np.column_stack([middle_years(own_times), own_meta.mean(axis=1)])
     guess, others = np.zeros((len(catalog), values.shape[1])), np.setdiff1d(np.arange(len(catalog)), fit)
     guess[fit] = values_by_fold(catalog, fit, values)

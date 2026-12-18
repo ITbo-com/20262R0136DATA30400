@@ -4,7 +4,7 @@
 train 20,000건의 리뷰를 각자의 정답 상품 문서에 붙인다. test 리뷰는 질의로만 쓴다.
   --votes : 예전 리뷰끼리만 비교한 점수도 더한다 (세기는 src.review_doc.VOTES_WEIGHTS)
   --time  : 시각 점수도 더하고 인기를 셀 때도 쓴다 (src.time_signal). --votes와 함께만 쓴다
-  --meta  : 더하는 시각 점수를 시각 + 리뷰 정보(도움돼요 수, 구매 인증, 별점, 글 길이) 점수로 바꾼다 (src.meta_signal).
+  --meta  : 더하는 시각 점수를 시각 + 리뷰 정보(도움돼요 수, 별점) 점수로 바꾼다 (src.meta_signal).
             --time과 함께만 쓴다. 인기를 셀 때는 그대로 시각만 쓴다
   --unique: 마지막에 "상품 하나의 주인은 질의 하나" 조건으로 한 번 더 줄 세운다 (src.one_to_one). 최종 구조라서
             --votes --time --meta --base rerank와 함께만 쓴다

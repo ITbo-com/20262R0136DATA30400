@@ -36,7 +36,7 @@ pip install -r requirements.txt
 
 ## 3. Data
 
-Place the provided files in `project_release/` at the repository root:
+Download the dataset distributed for the course ([Google Drive](https://drive.google.com/file/d/1vtGQnMpvHH_mGBs_fZvIOKK5yrLA5K0Q/view?usp=sharing), `project_release.zip`), unzip it and place the provided files in `project_release/` at the repository root:
 
 ```
 project_release/
